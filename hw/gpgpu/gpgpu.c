@@ -25,10 +25,25 @@
 /* TODO: Implement MMIO control register read */
 static uint64_t gpgpu_ctrl_read(void *opaque, hwaddr addr, unsigned size)
 {
-    (void)opaque;
-    (void)addr;
-    (void)size;
-    return 0;
+
+    // GPGPUState *gpu = opaque;
+    uint64_t val = ~0ULL;
+
+    /* BAR0	1 MiB	64-bit MMIO	控制/状态寄存器 0x000000 - 0x100000*/
+
+    switch (addr)
+    {
+    case 0x00:
+        /* device id*/
+        val = GPGPU_DEV_ID_VALUE;
+        break;
+    case 0x04:
+        /* DEV_VERSION */
+        val = GPGPU_DEV_VERSION_VALUE;
+        break;
+    }
+
+    return val;
 }
 
 /* TODO: Implement MMIO control register write */
@@ -127,7 +142,8 @@ static void gpgpu_realize(PCIDevice *pdev, Error **errp)
     pci_config_set_interrupt_pin(pci_conf, 1);
 
     s->vram_ptr = g_malloc0(s->vram_size);
-    if (!s->vram_ptr) {
+    if (!s->vram_ptr)
+    {
         error_setg(errp, "GPGPU: failed to allocate VRAM");
         return;
     }
@@ -137,7 +153,7 @@ static void gpgpu_realize(PCIDevice *pdev, Error **errp)
                           "gpgpu-ctrl", GPGPU_CTRL_BAR_SIZE);
     pci_register_bar(pdev, 0,
                      PCI_BASE_ADDRESS_SPACE_MEMORY |
-                     PCI_BASE_ADDRESS_MEM_TYPE_64,
+                         PCI_BASE_ADDRESS_MEM_TYPE_64,
                      &s->ctrl_mmio);
 
     /* BAR 2: VRAM */
@@ -145,8 +161,8 @@ static void gpgpu_realize(PCIDevice *pdev, Error **errp)
                           "gpgpu-vram", s->vram_size);
     pci_register_bar(pdev, 2,
                      PCI_BASE_ADDRESS_SPACE_MEMORY |
-                     PCI_BASE_ADDRESS_MEM_TYPE_64 |
-                     PCI_BASE_ADDRESS_MEM_PREFETCH,
+                         PCI_BASE_ADDRESS_MEM_TYPE_64 |
+                         PCI_BASE_ADDRESS_MEM_PREFETCH,
                      &s->vram);
 
     /* BAR 4: doorbell registers */
@@ -159,7 +175,8 @@ static void gpgpu_realize(PCIDevice *pdev, Error **errp)
     if (msix_init(pdev, GPGPU_MSIX_VECTORS,
                   &s->ctrl_mmio, 0, 0xFE000,
                   &s->ctrl_mmio, 0, 0xFF000,
-                  0, errp)) {
+                  0, errp))
+    {
         g_free(s->vram_ptr);
         return;
     }
@@ -198,7 +215,8 @@ static void gpgpu_reset(DeviceState *dev)
     memset(&s->simt, 0, sizeof(s->simt));
     timer_del(s->dma_timer);
     timer_del(s->kernel_timer);
-    if (s->vram_ptr) {
+    if (s->vram_ptr)
+    {
         memset(s->vram_ptr, 0, s->vram_size);
     }
 }
@@ -218,16 +236,14 @@ static const VMStateDescription vmstate_gpgpu = {
     .name = "gpgpu",
     .version_id = 1,
     .minimum_version_id = 1,
-    .fields = (const VMStateField[]) {
+    .fields = (const VMStateField[]){
         VMSTATE_PCI_DEVICE(parent_obj, GPGPUState),
         VMSTATE_UINT32(global_ctrl, GPGPUState),
         VMSTATE_UINT32(global_status, GPGPUState),
         VMSTATE_UINT32(error_status, GPGPUState),
         VMSTATE_UINT32(irq_enable, GPGPUState),
         VMSTATE_UINT32(irq_status, GPGPUState),
-        VMSTATE_END_OF_LIST()
-    }
-};
+        VMSTATE_END_OF_LIST()}};
 
 static void gpgpu_class_init(ObjectClass *klass, const void *data)
 {
@@ -249,14 +265,13 @@ static void gpgpu_class_init(ObjectClass *klass, const void *data)
 }
 
 static const TypeInfo gpgpu_type_info = {
-    .name          = TYPE_GPGPU,
-    .parent        = TYPE_PCI_DEVICE,
+    .name = TYPE_GPGPU,
+    .parent = TYPE_PCI_DEVICE,
     .instance_size = sizeof(GPGPUState),
-    .class_init    = gpgpu_class_init,
-    .interfaces    = (InterfaceInfo[]) {
-        { INTERFACE_PCIE_DEVICE },
-        { }
-    },
+    .class_init = gpgpu_class_init,
+    .interfaces = (InterfaceInfo[]){
+        {INTERFACE_PCIE_DEVICE},
+        {}},
 };
 
 static void gpgpu_register_types(void)
