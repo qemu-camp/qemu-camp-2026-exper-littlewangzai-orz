@@ -1,12 +1,40 @@
 # Mini CUDA 学习进度
 
-**2026-12-29 · 测试 04 `dispatch-regs` 通过，Grid 和 Block 六个维度已独立复核** · [本题的问题、Review 与复现](gpgpu-04-dispatch-regs.md)
-
-本树构建成功，原始评分 **4/17，23/100**。原测试只读回四项。补测了 Block Y/Z、改写后其余五项是否保持不变，以及内部数组的顺序。软复位和窄写仍会影响维度，代码地址寄存器及 DISPATCH 处理尚未接通。
+**2026-12-29 · 测试 07 `irq-regs` 通过，全组 7/17，41/100** · [中断使能和挂起状态](gpgpu-07-irq-regs.md)
 
 [协作规则](../AGENTS.md) · [阶段与验收](ROADMAP.md) · [架构与数据流](ARCHITECTURE.md) · [决策与提案](DECISIONS.md)
 
-## 当前题 · 如果 Block Y 写到了 Grid Y，原测试能发现吗？
+[17 项 QTest 分类](gpgpu-07-irq-regs.md#哪些题只检查寄存器值) · 01–04、06–11 主要看寄存器值，05 看显存，12 看软复位，13–17 看 kernel 输出。
+
+## 当前题 · 如何只清除已经确认的中断？
+
+学习者已说明[用按位或保留原来的 Kernel 位](gpgpu-07-irq-regs.md#如何保留已经挂起的-kernel-位)。接着从两项同时挂起的 `011` 出发，推演只确认 Kernel 时的 IRQ_ACK 写入值与 IRQ_STATUS 读回值。
+
+## 已通过 · [测试 06 写地址的一半时如何保留另一半？](gpgpu-06-dma-regs.md#第四版复测)
+
+全组 **6/17，35/100**。SRC 和 DST 的高低位可独立改写。对照[写回调](../hw/gpgpu/gpgpu.c#L134)和[第四版复测](gpgpu-06-dma-regs.md#第四版复测)，复盘旧地址为 `[高 5][低 1]` 时，向 LO 写 2 应该读回什么。
+
+## 已通过 · [测试 05 显存读写](gpgpu-05-vram-access.md#用小端辅助函数替换两个-switch)
+
+设备源码哈希前缀 `501c433` 的构建中，BAR2 通过 `ldn_le_p` 和 `stn_le_p` 访问显存，三处 4 字节写后读回均通过。全组 **5/17，29/100**。独立核对了四种宽度、显存末端及回调内部的范围检查。
+
+访问能否刚好到达显存末端？
+
+学习者已指出起点为 `gpu->vram_ptr + addr`。对照[宽度与范围检查](../hw/gpgpu/gpgpu.c#L133)、[读](../hw/gpgpu/gpgpu.c#L152)和[写](../hw/gpgpu/gpgpu.c#L163)，说明最后剩余 2 字节时能否读 4 字节。
+
+按[交互式断点](gpgpu-05-vram-access.md#交互式断点)在读入口查看显存字节，用 `finish` 和 `p/x $` 查看返回值。手写移位与掩码的过程保留在[早期实现对照](gpgpu-05-vram-access.md#手动移位与-ldn_le_p)。
+
+先对照 [writel 的形参和 sizeof(value)](../tests/qtest/libqos/pci.c#L478)，再看[同一数值的四种请求宽度](gpgpu-05-vram-access.md#写请求的宽度从哪里来)。原测试第二笔写请求 4 字节，设备收到一次 4 字节写。
+
+学习者已说明 BAR2 基址与回调偏移的关系。接下来看[显存指针与读取宽度](gpgpu-05-vram-access.md#显存指针与读取宽度)，区分指针、单字节解引用和按 `size` 读取小端值。
+
+从[第二笔写](../tests/qtest/gpgpu-test.c#L256)出发，对照 [QPCIBar](../tests/qtest/libqos/pci.h#L59) 和 [gpgpu_realize](../hw/gpgpu/gpgpu.c#L215)，再看[地址转换](../system/physmem.c#L373)与[函数指针调用](../system/memory.c#L491)。[双 BAR 实验](gpgpu-05-vram-access.md#同一进程内对照两个-bar)比较同一设备、同一偏移的两笔写入。
+
+## 已通过 · [测试 04 维度寄存器](gpgpu-04-dispatch-regs.md)
+
+Grid 和 Block 六个维度已独立复核。原测试只读回四项。补测了 Block Y/Z、改写后其余五项是否保持不变，以及内部数组的顺序。软复位和窄写仍会影响维度，代码地址寄存器及 DISPATCH 处理尚未接通。
+
+如果 Block Y 写到了 Grid Y，原测试能发现吗？
 
 先在[原测试](../tests/qtest/gpgpu-test.c#L214)标出最后一次读 Grid 的位置。再沿[写分支](../hw/gpgpu/gpgpu.c#L102)、[参数数组](../hw/gpgpu/gpgpu.h#L185)和[读分支](../hw/gpgpu/gpgpu.c#L64)说明复现方法。见[六个互异值的独立复核](gpgpu-04-dispatch-regs.md#独立复现)。
 
@@ -49,6 +77,9 @@ prefix=/riscv64/virt/generic-pcihost/pci-bus-generic/pci-bus/gpgpu/gpgpu-tests
 ./build/tests/qtest/qos-test -l | grep -F "$prefix/"
 QTEST_LOG=1 QTEST_TRACE='memory_region_ops_*' ./build/tests/qtest/qos-test -p "$prefix/dispatch-regs" --tap
 QTEST_LOG=1 QTEST_TRACE='memory_region_ops_*' ./build/tests/qtest/qos-test -p "$prefix/global-ctrl" --tap
+QTEST_LOG=1 QTEST_TRACE='memory_region_ops_*' ./build/tests/qtest/qos-test -p "$prefix/vram-access" --tap -k
+QTEST_LOG=1 QTEST_TRACE='memory_region_ops_*' ./build/tests/qtest/qos-test -p "$prefix/dma-regs" --tap -k
+QTEST_LOG=1 QTEST_TRACE='memory_region_ops_*' ./build/tests/qtest/qos-test -p "$prefix/irq-regs" --tap -k
 ./build/tests/qtest/qos-test -p "$prefix/vram-size" --tap
 ./build/tests/qtest/qos-test -p "$prefix/device-id" --tap
 make -f Makefile.camp test-gpgpu
@@ -213,6 +244,139 @@ readl 0x40000010
 
 - **范围**　`main@08a274e`。保留已有协作规则、项目文档、设备及测试改动和未跟踪的 02–04 草稿。只补记本页和[测试 03 的字节写入对照](gpgpu-03-global-ctrl.md#追问--第二次写会自动接着上一次的地址吗)。
 - **复现与 Review**　按笔记启动已有的 `build/qemu-system-riscv64`，在 Guest RAM 预填 `AA BB CC DD`，依次在同一起点用 `writeb/writew/writel` 写入 `0x12`，读回 `12 BB CC DD`、`12 00 CC DD`、`12 00 00 00`。重填后先写 1 字节，再显式把 2 字节写的起点加 1，读回 `12 12 00 DD`。每次请求独立指定地址。未改代码、重编或测试 BAR2，未重跑评分。
-- **下一步**　请学习者用自己的话说明 `addr` 与 `size` 分别决定哪些字节会被覆盖。
+- **理解与下一步**　学习者已指出，若把本例的单字节写扩大到 4 字节，周围的数据也会被写成零。已补入测试 03 笔记，沿用上面的 Guest RAM 读数。下一步用本例说明只检查起始字节为何会漏掉误写。
+
+## 2026-12-29 · 实验提交推送被 GH007 拒绝
+
+- **范围与复核**　`main@c2e8364`。保留本页和测试 03 笔记的未暂存修改，只在本页补记排查结果。`git status -sb` 和 `git log --oneline origin/main..HEAD` 显示本地仅领先 1 条。该提交沿用了全局配置的私人邮箱，父提交 `08a274e` 使用 GitHub `noreply` 地址。
+- **Review 与下一步**　推送日志显示 GitHub 因作者邮箱隐私保护拒绝更新分支，仓库迁移是单独的提示。`git commit --dry-run --amend --only --reset-author --no-edit` 预演显示两份笔记的后续修改仍在提交之外。下一步用本人 `noreply` 地址修正这条本地提交再推送。本次未更改 Git 配置、提交或远端，未验证重新推送。
+
+## 2026-12-29 · GitHub Actions 已算出 23 分，上传失败
+
+- **范围**　`main` 与 `origin/main` 均为 `176c54b`，推送已成功。保留本页和测试 03 笔记中已有的未暂存改动。本次只补记排查结果，未改代码、工作流或评分，未重跑 CI。
+- **实测**　[第 5 次运行的 GPGPU 日志](https://github.com/qemu-camp/qemu-camp-2026-exper-littlewangzai-orz/actions/runs/52448190261/job/162247503305#step:8:1)显示编译完成，4/17 项通过，得分 23/100。[上传步骤](../.github/workflows/classroom.yml#L226-L243)中的课程 ID、接口地址和令牌均为空。用 `jq -n --argjson courseId "" '{}'` 可离线复现 `invalid JSON text passed to --argjson`，退出码 2。脚本在发送 HTTP 请求前终止。第 4 次运行也在此处失败。
+- **Review**　`git rev-parse HEAD:.github/workflows/classroom.yml` 与[课程模板](https://github.com/qemu-camp/gevico-classroom-qemu-camp-2026-exper-qemu-camp-2026-exper/blob/main/.github/workflows/classroom.yml)的文件哈希均以 `0a921afe` 开头。日志只确认本次运行未取得所需 Secrets，无法确认组织权限或课程是否已停止收分。[公开榜单](https://qemu.gevico.online/leaderboards/2026/professional/gpgpu/)的 11 分来自 7 月 9 日快照，7 月 10 日已[暂停定时刷新](https://github.com/qemu-camp/qemu-camp-tutorial/commit/e2b7e182e661c84d7bdca2e516b8d4820fceacf6)。
+- **下一步**　请训练营管理员确认是否仍接收成绩及该仓库的 Actions Secrets 访问权限。恢复后可重跑第 5 次运行的失败任务，核对 OpenCamp 返回结果。
+
+## 2026-12-29 · 本地跑完 17 项 GPGPU QTest
+
+- **范围与复现**　`main@176c54b`。保留本页和测试 03 笔记中已有的未暂存修改，补记本页和[测试 04](gpgpu-04-dispatch-regs.md#实测与-review)。在仓库根目录执行 `make -f Makefile.camp build`，用上文的 `QTEST_QEMU_BINARY` 和 `prefix` 列举路径。单独复测 `dispatch-regs` 后，逐项执行 `QTEST_LOG=1 QTEST_TRACE='memory_region_ops_*' ./build/tests/qtest/qos-test -p "$prefix/$t" --tap -k`，最后运行 `make -f Makefile.camp test-gpgpu`。
+- **实测与 Review**　构建成功，17 条路径与评分名单逐项一致。01–04 通过，05–17 各触发断言，未跳过。全组 **4/17，23/100**，与第 5 次 CI 一致。首个失败在[第 261 行](../tests/qtest/gpgpu-test.c#L261)，BAR2 偏移 0 写入 `0xdeadbeef` 后读到 0。本地成绩单和逐项日志在 `build/gpgpu-local-176c54b-DGqcdj/`，未纳入版本管理。
+- **边界与下一步**　仅跑 GPGPU 原用例，未修改代码、断言或评分，未上传。后续先按本地全组结果跟踪进展，测试 04 的跨字段覆盖问题仍待复盘。
+
+## 2026-12-29 · 测试 05 的 BAR 与回调
+
+- **范围**　`main@176c54b`。保留进度页和测试 03、04 笔记的已有改动及学习者正在编辑的 `hw/gpgpu/gpgpu.c`。本次只新增[测试 05 笔记](gpgpu-05-vram-access.md)和更新本页。
+- **复现与实测**　沿用已有构建，按上文的 trace 命令分别跑 `global-ctrl` 和 `vram-access`，均加 `-k`。前者 `ok 1`、`1..1`，后者三次 4 字节写后首次读到 0，期望 `0xdeadbeef`，第 261 行断言失败。再按笔记同时映射 BAR0 和 BAR2，GDB 确认两笔写的 `opaque` 相同、`addr` 均为 `0x100`，进入的写回调不同。
+- **Review 与下一步**　已有构建正确选中显存区域，提交版的写回调丢弃数据，读回调返回 0。未验证工作树草稿、其他宽度或边界，未重跑全组。下一步请学习者解释 BAR2 换基址后请求地址与回调偏移的变化，并说明怎样确认写入已到达显存回调。
+
+## 2026-12-29 · 测试 05 的显存指针与读取宽度
+
+- **范围**　`main@176c54b`。保留已有文档修改、未跟踪的测试 05 笔记和学习者的读回调草稿。只补充本页和[测试 05](gpgpu-05-vram-access.md)，记录学习者的地址解答与解引用问题。
+- **复现与实测**　按[独立实测](gpgpu-05-vram-access.md#独立实测)在根目录用 `cc` 编译临时 C 实验。运行 `"$probe/bytes"`，解引用得到 `0x78`，从同一起点按 4 字节小端读取得到 `0x12345678`。
+- **Review 与下一步**　`vram_ptr` 的元素宽度是 1 字节。读取前要检查完整范围，返回值类型不决定读取宽度。本次未改源码、未重编 QEMU 或重跑 QTest。下一步请学习者推演从 `0x102` 读 2 字节的结果，再决定如何按宽度取值。
+
+## 2026-12-29 · 测试 05 的请求长度与回调宽度
+
+- **范围与复现**　`main@176c54b`。保留测试 03、04 的笔记、进度页已有修改、未跟踪的 05 笔记和学习者的读回调草稿。只补充本页和[本题笔记](gpgpu-05-vram-access.md#写请求的宽度从哪里来)。沿用已有构建，执行上文 `vram-access` 的 trace 单测和笔记中的四种宽度对照。
+- **实测与 Review**　原测试三写一读均为 4 字节，第 261 行仍读到 0。独立对照中向相同偏移写 `0x12`，1、2、4 字节请求各触发一次同宽回调，8 字节请求分成两次 4 字节回调。未重编草稿或跑全组，未验证写入后的内容。
+- **理解与下一步**　学习者已说明 `sizeof(val)` 得出 4 字节。用 `sed -n '425,437p' tests/qtest/libqos/pci.c` 复核，`qpci_io_readl` 将局部变量 `uint32_t val` 的大小传给 `memread`。本次只补记解答，未重跑测试。下一步回到显存读取，推演偏移 `0x102` 处的 2 字节小端值。
+
+## 2026-12-29 · 测试 05 读取偏移
+
+保留 `main@176c54b` 上已有笔记和读写草稿，仅在[读回调第 137–149 行](../hw/gpgpu/gpgpu.c#L137)的 15 处 `vram_ptr` 后补上 ` + addr`，已逐处核对。执行 `make -f Makefile.camp build` 和上文的 `vram-access` 单测，设备源码 `4f0c466` 构建首次读回 `0xef`，第 261 行断言未通过。写回调同步编辑期间 `make -f Makefile.camp test-gpgpu` 重编中断，使用 `make -f Makefile.camp -o build test-gpgpu` 复用同一构建跑完 17 项，4 项通过。后续编辑未验证，下一步待草稿完成后重编复测。
+
+## 2026-12-29 · 测试 05 写回调的 case 8
+
+`main@176c54b`，保留已有笔记与读写草稿，按要求在写回调中补上 `case 8`。执行 `make -f Makefile.camp build`、上文的 `vram-access` 单测和 `make -f Makefile.camp test-gpgpu`。构建成功，单测第 261 行读到 `0xff`，期望 `0xdeadbeef`，全组 4/17。独立 C 实验核对了 8 个字节及相邻内容，原单测未触发该分支。下一步待学习者继续本题。
+
+## 2026-12-29 · 测试 05 调试输出与断点
+
+- **范围与复现**　`main@176c54b`，保留已有进度、测试 03–05 笔记和设备改动。仅补记本页及[调试步骤](gpgpu-05-vram-access.md#如何调试显存读写回调)。执行 `make -f Makefile.camp build`、带 `QTEST_TRACE` 的 `vram-access` 单测，再用独立 QEMU 和 GDB 重放偏移 0 的读写。
+- **实测与 Review**　[评分命令](../Makefile.camp#L140)会过滤标准输出并丢弃标准错误。单测三写一读，第 261 行读到 `0xff`。GDB 确认读入口的字节为 `ef be ad de`，返回值为 `0xff`。示例 `fprintf` 仅在内存中做了编译语法检查，未改设备或重跑全组。下一步单步观察读回调中 `case 4` 计算前后的值。
+
+## 2026-12-29 · 测试 05 交互式打断点
+
+`main@176c54b`，保留原有笔记和正在编辑的读写回调，仅补记本页及[操作步骤](gpgpu-05-vram-access.md#交互式断点)。执行 `make -f Makefile.camp build` 后在终端用 `b gpgpu_vram_read` 和 `b gpgpu.c:144` 分别命中读入口和赋值行。`info args` 显示偏移 0、宽度 4，`x/4bx` 看到 `ef be ad de`。运行时源码有更新，未对最新版返回值下结论，未重跑全组。下一步保存并重编当前版本，用 `n` 后的 `p/x val` 对照显存字节。
+
+## 2026-12-29 · 测试 05 小端拼接与独立对照
+
+- **范围**　`main@176c54b`。保留已有笔记、学习者修正的 `case 4` 和写回调，仅按要求补上读回调中 2、8 字节的移位。更新[测试 05 笔记](gpgpu-05-vram-access.md#手动移位与-ldn_le_p)、进度、路线图和 BAR2 现状。
+- **复现与实测**　根目录执行 `make -f Makefile.camp build`、上文的列举和 `vram-access` 单测、`make -f Makefile.camp test-gpgpu`。设备源码 `5a50141` 构建成功，列出 17 项，单测 `ok 1`、`1..1`，全组 5/17，29/100。按笔记对照显存末端及直接回调，2 字节 65,536 组、8 字节 67 组与辅助函数一致。8 字节 QTest 请求拆成两次 4 字节。
+- **Review 与下一步**　读 `0xdeadbeef` 时回调返回 `0xffffffffdeadbeef`，单测只看到低 32 位。独立编译加 `-fsanitize=shift` 后提示第 144 行对应的有符号左移超出范围。未验证越界、并发或其他宿主字节序。下一步请学习者确认移位前的类型并对比最高字节为 `0x7f`、`0x80` 的两次读取。
+
+- **掩码复测**　学习者随后为 1、2、4 字节读取加了掩码，设备源码 `5db6466`。重复上述构建、单测、全组与直接回调对照，原单测通过，trace 高位已清零，全组 5/17。独立移位检查仍报告最高字节的有符号左移超出范围。详见[加上掩码后的复测](gpgpu-05-vram-access.md#加上掩码后的复测)。
+
+## 2026-12-29 · 测试 05 的 int 宽度
+
+`main@176c54b`。保留已有设备和文档修改，只补记本页及[整数提升对照](gpgpu-05-vram-access.md#int-有几个字节)。用临时 C 程序和 `cc -m64 -std=gnu11 -O0 -fwrapv` 确认本机 `int` 占 4 字节。最高字节为 `0x80` 时，事后掩码和事先转无符号都读到 `0x80000000`。另用 `-fsanitize=shift` 替换 `-fwrapv`，前者的移位触发诊断。未改源码或重跑 QTest。下一步请学习者解释两个表达式中移位的左操作数类型。
+
+## 2026-12-29 · 测试 05 改用小端辅助函数
+
+- **范围**　`main@176c54b`，保留已有文档改动，将原手写版本收录在[测试 05 笔记](gpgpu-05-vram-access.md#用小端辅助函数替换两个-switch)。按要求替换读写分支，加入共用宽度和范围检查，未改 BAR 配置、测试及评分。
+- **复现与实测**　设备源码 `afbe110`。按上文执行 `make -f Makefile.camp build`、列举、带 trace 的单测和 `make -f Makefile.camp test-gpgpu`。列出 17 项，单测 `ok 1`、`1..1`，全组 5/17，29/100。复跑笔记中的显存末端指令和 GDB 读断点，`finish` 返回 `0xdeadbeef`。
+- **Review 与下一步**　独立回调测试覆盖 53 组合法访问和 13 组非法访问，ASan、UBSan 无报告。`git diff -- hw/gpgpu/gpgpu.c | ./scripts/checkpatch.pl --no-tree --no-signoff -` 无报错或警告。未验证 Guest 异常、错误寄存器联动、并发和 DMA。下一步请学习者解释剩余字节检查如何避免越界与整数回绕。
+
+## 2026-12-29 · 测试 05 宽度与末端边界
+
+`main@176c54b`，保留已有修改。仅为 `gpgpu_vram_access_valid` 添加[边界注释](../hw/gpgpu/gpgpu.c#L136)，更新本页和[本题笔记](gpgpu-05-vram-access.md#访问能否刚好到达显存末端)。移除注释后的源码哈希与原版一致。执行 `make -f Makefile.camp build`、上文的 `vram-access` 单测和 `make -f Makefile.camp test-gpgpu`，单测通过，全组 5/17。独立检查 16 字节容量下的 7 组输入，包含恰好到达末端和越界两种情况。未验证 Guest 异常。下一步用最后一个字节解释起点和结束位置的不等号。
+
+## 2026-12-29 · 测试 06 的配置、启动和读回
+
+- **范围**　`main@176c54b`。保留架构、进度、路线图、03–04 笔记、设备源码和未跟踪的 05 草稿。只更新本页并新增[测试 06 笔记](gpgpu-06-dma-regs.md)。
+- **复现与 Review**　沿用已有构建，按上文列举 17 项，按[本题的复现命令](gpgpu-06-dma-regs.md#实测与-review)对照两次 trace。05 为 `ok 1`、`1..1`。06 的五写一读都命中 BAR0，回调缺少对应分支，首次读回 `0xffffffff`，第 299 行断言失败。未写 START，未访问 BAR4。
+- **边界与下一步**　未重编或跑全组，未验证实际 DMA、完成通知或中断。请学习者解释源地址低位的写入和读回，并说明如何检测写高位误清低位。
+
+## 2026-12-29 · 测试 06 首版与无符号整数转换
+
+- **范围**　`main@176c54b`，设备源码 `cdcc7dc`。保留已有文档、03–04 笔记、未跟踪的 05–06 草稿和学习者的设备改动。只更新本页、06 笔记、架构现状及路线图。
+- **复现与实测**　根目录执行 `make -f Makefile.camp build`、上文的列举和 `dma-regs` 单测、`make -f Makefile.camp test-gpgpu`。构建成功，列出 17 项，单测 `ok 1`、`1..1`，五写三读均为 4 字节，读回 `0x1000`、`0x2000`、4096。全组 6/17，35/100。按[笔记](gpgpu-06-dma-regs.md#复现高低位改写)分别复测 SRC、DST。用 `cc -std=c11 -O0` 核对截断和补零。
+- **Review**　写 LO 清掉旧 HI，重复写 HI 把 1 和 2 合成 3，写 0 也清不掉。读 LO 的掩码多保留 4 位，QEMU 在 trace 后按 4 字节截断。未验证实际 DMA、并发、内存顺序和中断。
+- **下一步**　请学习者解释写 HI 时应保留的位，亲手修正地址读写后重跑同一组补测。
+
+## 2026-12-29 · 测试 06 第二版复核
+
+`main@176c54b`，保留上述改动和学习者的新版本 `0507599`，仅同步文档。重复上面的构建、单测和全组命令，五写三读正确，单测通过，全组 6/17。按笔记复核，读 LO 掩码和写 LO 误清 HI 已修正。四个地址寄存器分别写 `1 → 2 → 0`，都读回 `1 → 3 → 3`，直接按位或保留了旧位。未启动 DMA。下一步请学习者先用两个 32 位格子说明改写 LO 前应保留哪些旧位，再修正并复测。
+
+## 2026-12-29 · 测试 06 第三版复核
+
+`main@176c54b`，保留已有文档、未跟踪的 05–06 笔记及学习者的设备修改 `919e2ab`，只同步文档。按上文执行 `make -f Makefile.camp build`、列举、带 trace 的 `dma-regs` 和 `make -f Makefile.camp test-gpgpu`。列出 17 项，单测 `ok 1`、`1..1`，读回 `0x1000`、`0x2000`、4096，全组 6/17。SRC 和 DST 的 HI 改写均通过，LO 写 `1 → 2 → 0` 仍读回 `1 → 3 → 3`。未启动 DMA。下一步修正两个 LO 分支后复测。
+
+## 2026-12-29 · 测试 06 第四版复核
+
+- **范围**　`main@176c54b`，保留已有文档、03–04 笔记、未跟踪的 05–06 笔记及学习者的源码 `7a0a93d`。只同步 06 笔记、进度、路线图和架构现状。
+- **复现与实测**　根目录执行 `make -f Makefile.camp build`、上文的列举与带 trace 的 `dma-regs`、`make -f Makefile.camp test-gpgpu`。列出 17 项，单测 `ok 1`、`1..1`，读回 `0x1000`、`0x2000`、4096。全组 6/17，35/100。[四轮独立复测](gpgpu-06-dma-regs.md#第四版复测)共 29 写、150 读，全部符合预期。
+- **Review 与下一步**　对齐 4 字节读写未发现剩余问题。未验证实际搬运、并发或中断。下一步请学习者解释为什么低位从 1 改成 2 曾得到 3，以及如何用读回验证修正。
+
+## 2026-12-29 · 测试 07 的一写两读
+
+- **范围与复现**　`main@176c54b`。保留已有文档修改、未跟踪的 05–06 笔记与学习者的设备源码。更新本页、[测试 07 笔记](gpgpu-07-irq-regs.md)、路线图与架构现状。本机未找到 `learn-by-coding`，沿用仓库陪练约定。先复测旧构建，待学习者补齐读分支后，按上文执行 `make -f Makefile.camp build`、列举、带 trace 的 `irq-regs` 单测和 `make -f Makefile.camp test-gpgpu`。
+- **实测与 Review**　旧构建读回 `0xffffffff`，第 327 行断言失败。设备源码 `07cfde7` 构建成功，列出 17 条路径，单测一写两读的值依次为 7、7、0，`ok 1`、`1..1`，全组 7/17，41/100。按笔记独立复核使能值改写和清零通过。未验证事件置位、ACK、并发或中断送达。
+- **下一步**　请学习者沿 BAR0 回调解释两次读取各取哪个字段，以及怎样从 trace 判断测试有没有执行到第二次读。
+
+## 2026-12-29 · 测试 07 的只读状态
+
+- **范围与复现**　`main@176c54b`，设备源码 `07cfde7`。保留已有源码、文档与未跟踪笔记，只补本页及[测试 07 的追问](gpgpu-07-irq-regs.md#谁给-irq_status-置位)。按笔记在独立 QEMU 进程中映射 BAR0，向 ENABLE 写 2，再试写 STATUS。
+- **实测与 Review**　ENABLE 读回 2，STATUS 在试写前后都为 0。完成回调为空，ACK 尚未接通。未触发 DMA、验证中断送达或重跑全组。下一步请学习者解释连续读两次挂起状态与写 ACK 有何区别。
+
+## 2026-12-29 · 测试 07 的双中断与递送顺序
+
+- **范围与复核**　`main@176c54b`，设备源码 `07cfde7`。保留已有源码、文档改动和未跟踪笔记，仅更新本页与[测试 07 笔记](gpgpu-07-irq-regs.md#两个完成事件都用-msi-x谁优先)。用 `sed -n '145,177p' hw/gpgpu/gpgpu.h`、`sed -n '37,45p' hw/pci/msix.c` 和 `sed -n '49,63p' hw/intc/riscv_imsic.c` 核对位定义、消息查表和控制器选择。
+- **Review 与下一步**　Kernel 和 DMA 都未确认时，低三位按规格为 `011`。实际递送顺序无法从表项下标推出。未重跑 QTest 或实测双中断。下一步请学习者推演只确认 Kernel 后还剩哪些挂起位。
+
+## 2026-12-29 · 测试 07 的按位置位
+
+`main@176c54b`，设备源码 `07cfde7`。保留已有改动及未跟踪笔记，仅补记本页和[测试 07 解答](gpgpu-07-irq-regs.md#如何保留已经挂起的-kernel-位)。按笔记用 `cc -std=c11 -x c -fsyntax-only -` 核对头文件中的掩码，三条断言通过。按位或能保留旧位，C 中裸写 `010` 会得到八进制的 8。未改设备、重跑 QTest 或验证实际中断。下一步推演只确认 Kernel 时的写入和读回。
+
+## 2026-12-29 · 按断言区分寄存器读写与设备动作
+
+- **范围与复现**　`main@176c54b`，保留已有设备、文档修改及未跟踪的 05–07 笔记。仅更新本页和[测试 07 的分类表](gpgpu-07-irq-regs.md#哪些题只检查寄存器值)。沿用已有构建，按上文列举 17 条路径，用 `rg -n 'qpci_iomap|GPGPU_CTRL_RESET|GPGPU_REG_DISPATCH' tests/qtest/gpgpu-test.c` 对照各题断言。
+- **实测与 Review**　按上文带 trace 的命令分别跑 03、05、07，均为 `ok 1`、`1..1`。偏移 `0x100` 在 BAR0 读回 1，在 BAR2 读回 `0x12345678`。07 的三次访问值为 7、7、0。04 仅回读 Grid XYZ 和 Block X，06 仅回读两个地址的低位及长度，12 只检查四项清零。未重编、重跑全组或验证 DMA 搬运、中断递送和 kernel 执行。
+- **下一步**　回到 07，从两项挂起的 `011` 推演只确认 Kernel 时的 ACK 写入值与 STATUS 读回值。
+
+## 2026-12-29 · 基础 QTest 与两道进阶题
+
+- **范围与复核**　`main@176c54b`，设备源码 `07cfde7`。保留已有源码、文档修改和未跟踪笔记，仅更新本页和[测试 07 的进阶题对照](gpgpu-07-irq-regs.md#进阶实验和这-17-项有什么关系)。对照手册和路线图，执行 `rg -n 'qpci_io_.*GPGPU_REG_(IRQ_|DMA_|DISPATCH)' tests/qtest/gpgpu-test.c` 和 `sed -n '242,252p' hw/gpgpu/gpgpu.c`。
+- **Review 与下一步**　17 项中有 5 处写 DISPATCH，没有写 DMA_CTRL 或 IRQ_ACK。两个完成回调仍为空。仅核对源码，未重跑 QTest 或验证 Guest 驱动。继续 07，推演驱动只确认 Kernel 时怎样保留 DMA 挂起位。
 
 下一条记录沿用日期、分支及改动范围、命令与实测、Review、未验证项、下一项任务的结构。

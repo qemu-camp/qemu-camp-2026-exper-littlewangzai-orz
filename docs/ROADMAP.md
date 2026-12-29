@@ -33,9 +33,9 @@
 | 02 | `vram-size` | BAR0 两次 32 位读取组合成默认 64 MiB。另用非默认容量复核。 |
 | 03 | `global-ctrl` | 初始 READY 有效，写 ENABLE 后该位为 1。独立实测 CTRL 读回 `0 → 1 → 0`。 |
 | 04 | [`dispatch-regs`](gpgpu-04-dispatch-regs.md) | Grid XYZ 与 Block X 回读通过。独立复核 Block Y/Z 和六项互不覆盖通过，代码地址两半仍读回全 1。 |
-| 05 | `vram-access` | BAR2 三处 32 位写后读回。另验 1、2、4、8 字节、字节序和末端合法访问。 |
-| 06 | `dma-regs` | 写源、目标和长度，检查两个地址的低位与 4096 字节长度。未启动 DMA。 |
-| 07 | `irq-regs` | IRQ_ENABLE 读回 7，初始 IRQ_STATUS 为 0。未验证 ACK 或中断送达。 |
+| 05 | [`vram-access`](gpgpu-05-vram-access.md) | BAR2 三处 32 位写后读回通过。小端辅助函数版本已独立复核 1、2、4、8 字节访问、显存末端及回调内部的范围检查。 |
+| 06 | [`dma-regs`](gpgpu-06-dma-regs.md) | 两个地址低位和 4096 字节长度读回通过。独立复核高低位改写、清零及其余字段保持不变。未启动 DMA。 |
+| 07 | [`irq-regs`](gpgpu-07-irq-regs.md) | IRQ_ENABLE 读回 7，初始 IRQ_STATUS 为 0。独立复核使能值改写和清零通过。未验证 ACK 或中断送达。 |
 | 08 | `simt-thread-id` | 初始 Thread X 为 0，逐项验证 (15, 7, 3)。 |
 | 09 | `simt-block-id` | 逐项验证 (63, 31, 1)。 |
 | 10 | `simt-warp-lane` | Warp 3、Lane 17。与前两项一起补测全部写完再读，防止字段别名。 |

@@ -50,8 +50,8 @@ flowchart TB
 |---|---|---|
 | [类型与类初始化](../hw/gpgpu/gpgpu.c#L248) | `type_init` 注册类型，父类为 `PCIDevice`。`gpgpu_class_init` 绑定生命周期、属性和 PCI 元数据。 | 核对 PCIe capability 与驱动实际需求。 |
 | [gpgpu_realize](../hw/gpgpu/gpgpu.c#L145) | 按实例分配显存，注册 3 个 BAR、MSI-X、MSI 和两个虚拟定时器，写入内部 READY。 | 属性校验、初始化失败回滚、让寄存器反映内部状态。 |
-| [BAR0](../hw/gpgpu/gpgpu.c#L26) | 1 MiB，64 位地址，小端。可读 ID、版本、显存容量和全局控制组初值。[控制回调](../hw/gpgpu/gpgpu.c#L121)每次处理 4 字节。[测试 03](gpgpu-03-global-ctrl.md)已验证 ENABLE 开关，[测试 04](gpgpu-04-dispatch-regs.md)已验证 Grid 和 Block 各三维独立读写。 | 待处理访问宽度校验、RESET、写 1 清错、DEV_CAPS、IRQ、KERNEL_ADDR、DISPATCH、DMA、SIMT 与 Mask。 |
-| [BAR2](../hw/gpgpu/gpgpu.c#L69) | 64 位地址、可预取，默认 64 MiB。已有 `vram_ptr`，窗口为 I/O 回调。 | 读恒零，写无效。要让 MMIO、DMA、执行器共享同一份存储并检查访问范围。 |
+| [BAR0](../hw/gpgpu/gpgpu.c#L28) | 1 MiB，64 位地址，小端。可读 ID、版本、显存容量和全局控制组初值。[控制回调](../hw/gpgpu/gpgpu.c#L162)每次处理 4 字节。[测试 03](gpgpu-03-global-ctrl.md)已验证 ENABLE 开关，[测试 04](gpgpu-04-dispatch-regs.md)已验证 Grid 和 Block 各三维独立读写。[测试 06](gpgpu-06-dma-regs.md#第四版复测)已验证 DMA 源地址、目标地址的高低位独立改写和长度读回。[测试 07](gpgpu-07-irq-regs.md)已验证 IRQ_ENABLE 改写和 IRQ_STATUS 初始值。 | 待处理 DMA 启动与状态、访问宽度校验、RESET、写 1 清错、DEV_CAPS、IRQ 置位与 ACK、KERNEL_ADDR、DISPATCH、SIMT 与 Mask。 |
+| [BAR2](../hw/gpgpu/gpgpu.c#L133) | 64 位地址、可预取，默认 64 MiB。回调在宽度和范围检查后用 `ldn_le_p`、`stn_le_p` 访问 `vram_ptr + addr`。[测试 05](gpgpu-05-vram-access.md#用小端辅助函数替换两个-switch)通过，当前 QTest 路径把 8 字节请求拆成两次 4 字节访问。 | DMA 与执行器仍需共享同一份存储，并独立验证访问范围与错误报告。 |
 | [BAR4](../hw/gpgpu/gpgpu.c#L98) | 32 位地址、64 KiB，读零，写无效。 | 基础阶段保留。Phase 5 再设计通知协议、队列及命令提取。 |
 | [完成回调](../hw/gpgpu/gpgpu.c#L125) | 仅创建 `dma_timer`、`kernel_timer`，回调空。 | 启动、完成、故障、中断与复位取消的状态转换。 |
 | [执行核心](../hw/gpgpu/gpgpu_core.c#L15) | 初始化只清空 Warp，`exec_warp` 和 `exec_kernel` 返回 0。 | 需接通 DISPATCH、初始化、译码、执行和错误传播。返回 0 不能证明产生过输出。 |

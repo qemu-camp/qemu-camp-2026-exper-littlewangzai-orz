@@ -8,6 +8,8 @@
  */
 
 #include "qemu/osdep.h"
+#include "qemu/bswap.h"
+#include "qemu/host-utils.h"
 #include "qemu/log.h"
 #include "qemu/units.h"
 #include "qemu/module.h"
@@ -76,6 +78,27 @@ static uint64_t gpgpu_ctrl_read(void *opaque, hwaddr addr, unsigned size)
     case GPGPU_REG_GRID_DIM_Z:
         val = gpu->kernel.grid_dim[2];
         break;
+    case GPGPU_REG_DMA_SRC_LO:
+        val = gpu->dma.src_addr & 0xFFFFFFFF;
+        break;
+    case GPGPU_REG_DMA_SRC_HI:
+        val = gpu->dma.src_addr >> 32;
+        break;
+    case GPGPU_REG_DMA_DST_LO:
+        val = gpu->dma.dst_addr & 0xFFFFFFFF;
+        break;
+    case GPGPU_REG_DMA_DST_HI:
+        val = gpu->dma.dst_addr >> 32;
+        break;
+    case GPGPU_REG_DMA_SIZE:
+        val = gpu->dma.size;
+        break;
+    case GPGPU_REG_IRQ_ENABLE:
+        val = gpu->irq_enable;
+        break;
+    case GPGPU_REG_IRQ_STATUS:
+        val = gpu->irq_status;
+        break;
     }
 
     return val;
@@ -114,6 +137,24 @@ static void gpgpu_ctrl_write(void *opaque, hwaddr addr, uint64_t val,
     case GPGPU_REG_GRID_DIM_Z:
         gpu->kernel.grid_dim[2] = val;
         break;
+    case GPGPU_REG_DMA_SRC_LO:
+        gpu->dma.src_addr = val | (gpu->dma.src_addr & 0xFFFFFFFF00000000);
+        break;
+    case GPGPU_REG_DMA_SRC_HI:
+        gpu->dma.src_addr = val << 32 | (gpu->dma.src_addr & 0xFFFFFFFF);
+        break;
+    case GPGPU_REG_DMA_DST_LO:
+        gpu->dma.dst_addr = val | (gpu->dma.dst_addr & 0xFFFFFFFF00000000);
+        break;
+    case GPGPU_REG_DMA_DST_HI:
+        gpu->dma.dst_addr = val << 32 | (gpu->dma.dst_addr & 0xFFFFFFFF);
+        break;
+    case GPGPU_REG_DMA_SIZE:
+        gpu->dma.size = val;
+        break;
+    case GPGPU_REG_IRQ_ENABLE:
+        gpu->irq_enable = val;
+        break;
     }
 
 }
@@ -128,23 +169,37 @@ static const MemoryRegionOps gpgpu_ctrl_ops = {
     },
 };
 
-/* TODO: Implement VRAM read */
-static uint64_t gpgpu_vram_read(void *opaque, hwaddr addr, unsigned size)
+static bool gpgpu_vram_access_valid(const GPGPUState *gpu, hwaddr addr,
+                                    unsigned size)
 {
-    (void)opaque;
-    (void)addr;
-    (void)size;
-    return 0;
+    /*
+     * size 必须是 2 的幂，限 1、2、4、8 字节。
+     * 先确认 addr < vram_size，再比较剩余字节数，
+     * 允许 addr + size == vram_size，并避免加法回绕。
+     */
+    return is_power_of_2(size) && size <= sizeof(uint64_t) &&
+           addr < gpu->vram_size && size <= gpu->vram_size - addr;
 }
 
-/* TODO: Implement VRAM write */
+static uint64_t gpgpu_vram_read(void *opaque, hwaddr addr, unsigned size)
+{
+    GPGPUState *gpu = opaque;
+
+    if (!gpgpu_vram_access_valid(gpu, addr, size)) {
+        return UINT64_MAX;
+    }
+    return ldn_le_p(gpu->vram_ptr + addr, size);
+}
+
 static void gpgpu_vram_write(void *opaque, hwaddr addr, uint64_t val,
                              unsigned size)
 {
-    (void)opaque;
-    (void)addr;
-    (void)val;
-    (void)size;
+    GPGPUState *gpu = opaque;
+
+    if (!gpgpu_vram_access_valid(gpu, addr, size)) {
+        return;
+    }
+    stn_le_p(gpu->vram_ptr + addr, size, val);
 }
 
 static const MemoryRegionOps gpgpu_vram_ops = {
