@@ -6,6 +6,8 @@
 
 [17 项 QTest 分类](gpgpu-07-irq-regs.md#哪些题只检查寄存器值) · 01–04、06–11 主要看寄存器值，05 看显存，12 看软复位，13–17 看 kernel 输出。
 
+[进阶实验怎么分轮做](ROADMAP.md#如何分轮实现) · [AMD、NVIDIA、Nova、Intel Xe 和 Vortex 的源码入口](DECISIONS.md#真实软件栈对照的阅读入口)
+
 ## 当前题 · 如何只清除已经确认的中断？
 
 学习者已说明[用按位或保留原来的 Kernel 位](gpgpu-07-irq-regs.md#如何保留已经挂起的-kernel-位)。接着从两项同时挂起的 `011` 出发，推演只确认 Kernel 时的 IRQ_ACK 写入值与 IRQ_STATUS 读回值。
@@ -378,5 +380,12 @@ readl 0x40000010
 
 - **范围与复核**　`main@176c54b`，设备源码 `07cfde7`。保留已有源码、文档修改和未跟踪笔记，仅更新本页和[测试 07 的进阶题对照](gpgpu-07-irq-regs.md#进阶实验和这-17-项有什么关系)。对照手册和路线图，执行 `rg -n 'qpci_io_.*GPGPU_REG_(IRQ_|DMA_|DISPATCH)' tests/qtest/gpgpu-test.c` 和 `sed -n '242,252p' hw/gpgpu/gpgpu.c`。
 - **Review 与下一步**　17 项中有 5 处写 DISPATCH，没有写 DMA_CTRL 或 IRQ_ACK。两个完成回调仍为空。仅核对源码，未重跑 QTest 或验证 Guest 驱动。继续 07，推演驱动只确认 Kernel 时怎样保留 DMA 挂起位。
+
+## 2026-12-29 · 对照开源实现规划进阶实验
+
+- **范围**　`main@c918598`，开始时工作树和暂存区均干净。仅更新本页、[测试 07](gpgpu-07-irq-regs.md#从一次中断能知道几次搬运完成吗)、[设计原则](DECISIONS.md#d04--进阶实验按工业实现分层迭代)、[架构提案](ARCHITECTURE.md#从一次拷贝到并发提交提案)与路线图。主线仍是 RISC-V Linux，Vortex 列为可选方向。
+- **复核与 Review**　运行 `rg -n 'GPGPU_(IRQ|MSIX)' hw/gpgpu/gpgpu.h`、`rg -n 'qpci_io_.*GPGPU_REG_(IRQ_|DMA_|DISPATCH)' tests/qtest/gpgpu-test.c` 和 `git diff --check`。核对 Nova 的挂起位、AMDGPU 的 Fence 处理和 Vortex 的模拟器接口。本题只读中断初值，多次完成共用一位是为后续队列推演的反例。未重跑 QTest、构建 SimX 或验证 Guest 驱动，未确定新 ABI。
+- **提交与推送**　2026-12-29，按学习者要求将这五份文档提交到 `main` 并推送到 GitHub。推送前本地与远端均为 `c918598`，`git diff --check` 通过。推送后可用 `git rev-parse HEAD` 与 `git ls-remote origin refs/heads/main` 核对提交号。
+- **下一步**　继续 07。请学习者从 `011` 推演只确认 Kernel 后的状态，并说明如何发现误清 DMA 位的问题。
 
 下一条记录沿用日期、分支及改动范围、命令与实测、Review、未验证项、下一项任务的结构。

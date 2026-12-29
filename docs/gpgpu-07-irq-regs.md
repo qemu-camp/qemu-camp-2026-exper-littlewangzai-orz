@@ -152,3 +152,16 @@ EOF
 - [进阶二](https://qemu.gevico.online/exercise/2026/stage2/gpu/gpu-exper-manual/#vortex-simx-qemu-ai)建议保留 PCI、BAR 和 DMA，用 Vortex `simx` 接替 [gpgpu_core.c](../hw/gpgpu/gpgpu_core.c#L31) 的执行工作，再适配驱动和 OpenCL 软件栈。当前路线选了进阶一。
 
 **以 06、07 为例**　[原测试](../tests/qtest/gpgpu-test.c#L286)只配地址、长度和中断使能，再检查读回值。设想应用通过 `gpgpuMemcpy` 上传向量，驱动还要启动 DMA，设备要把数据从 Guest RAM 搬到 VRAM。启用完成中断时，设备置位、通知驱动，驱动读取原因并写 ACK。若设备只保存配置，回读仍能通过，向量却没有传过去。详见[目标时序](ARCHITECTURE.md#一次-h2d-dma-的目标时序)。当前[完成回调](../hw/gpgpu/gpgpu.c#L243)仍为空，这条链路尚未验证。
+
+## 从一次中断能知道几次搬运完成吗？
+
+**我的问题**　Vortex 是什么？进阶实验第一遍能否先做简单功能，保留 AMD、NVIDIA 或 Nova 等开源实现的设计思路，之后再迭代？
+
+**陪练讲解**　[架构笔记](ARCHITECTURE.md#进阶二的可选后端提案)介绍了 Vortex 的执行模型。这里用第 07 题看驱动如何演进。首版假设驱动一次只允许一笔 DMA 在途，已排除复位前的旧通知。收到中断后，驱动可以核对设备状态和手头这笔请求。
+
+假设以后支持排队，A 和 B 两次 DMA 都在驱动写 ACK 前完成。DMA_DONE 是一位，连续置位两次仍是 1。驱动只读这一位，无法分清只完成了 A，还是两笔都完成了。
+
+- 看 [Linux Nova 的中断处理](https://github.com/torvalds/linux/blob/ec4bfec84a86f7dc056c3d44d7bf27e394e2c2d7/drivers/gpu/nova-core/irq/interrupt_tree.rs#L510-L535)。驱动先拿到挂起位快照，可以选择要清的位。这里借鉴读状态、按位确认的顺序。Nova 操作 GIN 寄存器，本题用独立的 IRQ_STATUS 和 IRQ_ACK。
+- 看 [AMDGPU 的队列中断入口](https://github.com/torvalds/linux/blob/ec4bfec84a86f7dc056c3d44d7bf27e394e2c2d7/drivers/gpu/drm/amd/amdgpu/amdgpu_userq.c#L210-L233)，再追到 [Fence 处理](https://github.com/torvalds/linux/blob/ec4bfec84a86f7dc056c3d44d7bf27e394e2c2d7/drivers/gpu/drm/amd/amdgpu/amdgpu_userq_fence.c#L147-L179)。驱动读取队列写回的完成值，逐个比较等待项的序号，一次可以通知多个等待者。这里的 Fence 表示某项工作结束时会触发的同步对象。
+
+**验证边界**　这是为未来队列推演的反例。原测试没有启动 DMA，当前设备也没有上述队列完成记录。[分轮实现建议](ROADMAP.md#如何分轮实现)保留了单请求和多请求各自的验收方法。

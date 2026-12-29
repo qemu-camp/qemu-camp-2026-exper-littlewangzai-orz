@@ -2,7 +2,7 @@
 
 [当前实测与下一题](PROGRESS.md) · [系统架构](ARCHITECTURE.md) · [设计讨论](DECISIONS.md)
 
-[Stage 2 实验手册](https://qemu.gevico.online/exercise/2026/stage2/gpu/gpu-exper-manual/) 将基础实验分为 10 组、17 项 QTest。Phase 1 覆盖这些用例和本项目补测。Phase 2–4 对应进阶实验一，选择 RISC-V Linux。Phase 5–7 是个人扩展。进阶实验二的 Vortex 集成不在本路线内。
+[Stage 2 实验手册](https://qemu.gevico.online/exercise/2026/stage2/gpu/gpu-exper-manual/) 将基础实验分为 10 组、17 项 QTest。Phase 1 覆盖这些用例和本项目补测。Phase 2–4 对应进阶实验一，选择 RISC-V Linux。Phase 5–7 是个人扩展。进阶二的 Vortex 集成列为[可选方向](#可选方向--vortex)，主线可以独立验收。
 
 | 阶段 | 开始所需 | 完成证据 |
 |---|---|---|
@@ -16,6 +16,16 @@
 | 7 RTX 5070 对照 | 正确性基线、相同输入与依赖、CUDA 环境 | 可复现实机测量及与 Mini CUDA 分开的行为对照记录。 |
 
 每次只选一个可验收行为。每个模块结束时保留命令、输入、预期、实际、失败路径和 Review 结论，学习者能独立说明谁读写状态、谁拥有资源、怎样发现错误。表中后续阶段均为计划。
+
+## 如何分轮实现
+
+按[工业实现对照表](DECISIONS.md#真实软件栈对照的阅读入口)选一条相关调用链。下面是迭代建议，具体接口在对应阶段讨论。
+
+| 轮次 | 先做到什么 | 下一轮保留什么 |
+|---|---|---|
+| 进阶一 · Phase 2–4 | 单设备、一次一个请求，先跑通一次双向 DMA，再跑三个应用。 | 同步 API 的返回语义、缓冲区归属、失败后能回收和重试。 |
+| 队列 · Phase 5 | 单个 Ring Buffer，允许多条命令排队，独立验证完成进度。 | 保留 BAR0 提交路径，原应用与原测试仍能运行。 |
+| 依赖 · Phase 6–7 | 先验证 Stream 顺序和 Event 依赖，再在 RTX 5070 对照。 | 相同输入与依赖得到相同结果，单独记录实机时间。 |
 
 ## Phase 0 · 已建立基线
 
@@ -96,3 +106,7 @@
 使用 [CUDA Driver API](https://docs.nvidia.com/cuda/cuda-programming-guide/03-advanced/driver-api.html) 单独编译 NVIDIA 对照程序。先用同一组输入和依赖检查输出、错误、同步与 Event 语义。可沿用先前清单的 7 种长度 `1/127/128/129/257/4095/65537`，各 10 组。两端分别留日志。
 
 实机研究 Kernel Launch Latency、CPU Submission Overhead、Queue Depth、Stream 同步、Event、内存分配和 CUDA Graph 实例化与重放。分离 CPU 调用耗时、排队与设备执行区间，记录驱动/Toolkit、预热、批量、同步点和分位数。说明推断队深的局限。QEMU 用于验证功能和状态顺序，不据其用时推导 RTX 性能。
+
+## 可选方向 · Vortex
+
+若选择[进阶二](https://qemu.gevico.online/exercise/2026/stage2/gpu/gpu-exper-manual/#vortex-simx-qemu-ai)，先独立跑一个 Vortex 原生例子，再按[后端提案](ARCHITECTURE.md#进阶二的可选后端提案)验证相同输入的结果、完成通知和复位。完整题目还涉及 OpenCL 软件栈及 ArceOS、rCore 的适配验证，需单独规划。当前不增加构建依赖，Linux 进阶一的范围保持不变。
