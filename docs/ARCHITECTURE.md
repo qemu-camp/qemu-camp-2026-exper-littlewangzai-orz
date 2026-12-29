@@ -1,0 +1,129 @@
+# Mini CUDA 架构与代码导读
+
+[当前任务](PROGRESS.md) · [验收路线](ROADMAP.md) · [待讨论方案](DECISIONS.md)
+
+## 三个运行环境
+
+| 位置 | 运行内容 | 观察方式 |
+|---|---|---|
+| WSL2 Ubuntu，x86_64 | 构建工具、`qos-test`、本树 QEMU 进程。另可运行 RTX 5070 对照程序。 | Git、编译日志、QTest、GDB、CUDA 工具。 |
+| QEMU 进程内部 | 模拟 RISC-V 机器、PCI host、Guest RAM、GPGPU 及其 VRAM 后端。 | 设备回调、状态字段、虚拟时钟、QTest 日志。 |
+| 模拟的 RISC-V Linux Guest | 未来的 Application、Runtime、UMD、`/dev/gpgpu0`、KMD。 | Guest 内 `lspci`、`dmesg`、`/proc/interrupts`、用户态校验。 |
+
+当前走下面的 QTest 路径，无需启动 Guest OS。目标软件栈走 Guest 路径。图中 DMA、执行引擎、Queue 和 Guest 软件均为建设目标。RTX 5070 是单独的对照平台。
+
+```mermaid
+flowchart TB
+    subgraph W["WSL2 宿主"]
+        T["qos-test / libqos"]
+        subgraph Q["qemu-system-riscv64 进程"]
+            subgraph G["RISC-V Linux Guest（规划）"]
+                A["Application"] --> R["Mini CUDA Runtime"] --> U["UMD"]
+                U -->|"ioctl / mmap"| K["Linux PCI KMD"]
+                K -->|"分配与映射"| M["Guest RAM 中的 DMA Buffer"]
+            end
+            subgraph D["Virtual GPGPU"]
+                P["PCI 配置空间与 BAR0"] --> Dma["DMA Engine"]
+                P -->|"DISPATCH"| C["命令处理与 SIMT"]
+                B["BAR4 Doorbell · Phase 5"] --> C
+                C <--> V["VRAM"]
+                V <--> Dma
+                B2["BAR2 窗口"] <--> V
+                C --> I["IRQ 状态与 MSI-X"]
+                Dma --> I
+            end
+            K -->|"PCI / MMIO"| P
+            K -.->|"队列通知方案待定"| B
+            M <-->|"PCI DMA"| Dma
+            I -->|"中断"| K
+        end
+        T -->|"QTest 协议"| P
+        T -->|"直接 MMIO 验证"| B2
+    end
+```
+
+## 从源码定位当前能力
+
+[设备 Kconfig](../hw/gpgpu/Kconfig) 与 [Meson](../hw/gpgpu/meson.build) 控制 `gpgpu.c`、`gpgpu_core.c` 是否编进系统模拟器。[QTest 构建](../tests/qtest/meson.build#L333) 在 `CONFIG_GPGPU` 启用时加入 [gpgpu-test.c](../tests/qtest/gpgpu-test.c#L972)。QOS 生成 PCI 图节点，为本组实例指定 `00:04.0`。
+
+| 入口 | 已有行为 | 仍需补齐 |
+|---|---|---|
+| [类型与类初始化](../hw/gpgpu/gpgpu.c#L248) | `type_init` 注册类型，父类为 `PCIDevice`。`gpgpu_class_init` 绑定生命周期、属性和 PCI 元数据。 | 核对 PCIe capability 与驱动实际需求。 |
+| [gpgpu_realize](../hw/gpgpu/gpgpu.c#L137) | 按实例分配显存，注册 3 个 BAR、MSI-X、MSI 和两个虚拟定时器，写入内部 READY。 | 属性校验、初始化失败回滚、让寄存器反映内部状态。 |
+| [BAR0](../hw/gpgpu/gpgpu.c#L25) | 1 MiB，64 位地址，小端。只正确返回 ID 与版本。 | 容量、DEV_CAPS、控制/错误、IRQ、分发、DMA、SIMT 与 Mask。写回调当前无效果。 |
+| [BAR2](../hw/gpgpu/gpgpu.c#L69) | 64 位地址、可预取，默认 64 MiB。已有 `vram_ptr`，窗口为 I/O 回调。 | 读恒零，写无效。要让 MMIO、DMA、执行器共享同一份存储并检查访问范围。 |
+| [BAR4](../hw/gpgpu/gpgpu.c#L98) | 32 位地址、64 KiB，读零，写无效。 | 基础阶段保留。Phase 5 再设计通知协议、队列及命令提取。 |
+| [完成回调](../hw/gpgpu/gpgpu.c#L125) | 仅创建 `dma_timer`、`kernel_timer`，回调空。 | 启动、完成、故障、中断与复位取消的状态转换。 |
+| [执行核心](../hw/gpgpu/gpgpu_core.c#L15) | 初始化只清空 Warp，`exec_warp` 和 `exec_kernel` 返回 0。 | 需接通 DISPATCH、初始化、译码、执行和错误传播。返回 0 不能证明产生过输出。 |
+| [reset 与 exit](../hw/gpgpu/gpgpu.c#L193) | 整机复位清状态、取消定时器、清 VRAM。退出释放计时器、显存和中断能力。 | 软件 RESET 要保留 VRAM，防止过期回调写回状态。 |
+
+### 今天追踪的一次读取
+
+1. [qpci_device_init](../tests/qtest/libqos/pci.c#L93) 检查 PCI 配置空间的 `1234:1337`。`qpci_device_enable` 设置 PCI Command 的 IO、Memory、Bus Master，`qpci_iomap` 配置 BAR0。后续 `GLOBAL_CTRL.ENABLE` 属于设备协议，独立于 PCI Command。
+2. [gpgpu_test_vram_size](../tests/qtest/gpgpu-test.c#L153) 调用两次 [qpci_io_readl](../tests/qtest/libqos/pci.c#L425)。本次映射基址是 `0x40000000`，总线读地址是 `0x4000000c`、`0x40000010`。其他拓扑中的基址可以不同。
+3. QEMU 地址空间定位 `ctrl_mmio`，回调看到区域内偏移 `0x0c`、`0x10`，访问宽度 4。`opaque` 来自 [memory_region_init_io 的实参](../hw/gpgpu/gpgpu.c#L152)，对应同一个 `GPGPUState`。64 位 BAR 描述地址能力，设备信息寄存器按 32 位访问。
+4. `qpci_io_readl` 将小端 32 位值交给测试。测试将 HI 提升到 64 位后左移再拼入 LO。读取容量只观察配置，无需解引用 `vram_ptr`。实际失败值见 [进度](PROGRESS.md)。
+
+## 未来的地址和资源边界
+
+下文的 Host 指相对于虚拟 GPU 的 Guest CPU 和 Guest RAM。Linux 驱动应遵循 [DMA API 地址模型](https://docs.kernel.org/core-api/dma-api-howto.html) 与 [PCI 资源管理](https://docs.kernel.org/PCI/pci.html)。
+
+| 名称 | 谁使用 | 约束 |
+|---|---|---|
+| Guest CPU Virtual Address | Guest 用户进程或内核 CPU | 分属不同地址空间。内核映射寄存器后通过 `__iomem` 和 `readl/writel` 访问。 |
+| Guest CPU Physical Address | Guest CPU 的物理地址空间 | 包括 RAM 和 MMIO 资源，不能假定与设备总线地址相同。 |
+| DMA Address / IOVA | 设备访问 Guest RAM | KMD 从 DMA API 获取 `dma_addr_t`，IOMMU 可参与转换。映射随请求保活。 |
+| GPU VRAM Offset | DMA 的显存端、kernel 入口及数据 | 从显存起点算字节偏移，检查所属分配、长度和加法溢出。BAR2 基址只用于 CPU 访问窗口。 |
+| QEMU Host Virtual Address | 模拟器内部 C 代码 | `s->vram_ptr` 指向宿主进程内存，只在模型内部用于合法偏移。不得作为设备地址传给 Guest。 |
+
+## 目标控制流与数据流
+
+| 层次 | 负责 | 边界 |
+|---|---|---|
+| Runtime | 应用 API、默认设备与上下文策略、同步、Stream / Event 和错误转换 | 应用不直接编码寄存器。 |
+| UMD | Device、Context、授权区域的 VRAM 子分配、代码加载、参数打包、Command Buffer、请求跟踪 | 本地元数据操作可在用户态完成。通过 ioctl 申请内核资源与提交，通过 mmap 访问限界共享区。 |
+| KMD | PCI 资源与权限、文件和映射生命周期、DMA、参数与归属校验、提交仲裁、ISR、超时与回收 | 内核控制 DMA 地址和敏感寄存器。用户态传句柄与偏移，不接受任意设备可写的物理地址。 |
+| 虚拟设备 | 消费寄存器或未来队列，访问 Guest RAM 与 VRAM，执行 RV32，写状态并通知 | 对所有入口执行设备端校验。区分错误、忙、完成和复位。 |
+
+### 一次 H2D DMA 的目标时序
+
+```mermaid
+sequenceDiagram
+    participant U as Guest UMD
+    participant K as Guest KMD
+    participant D as QEMU GPGPU
+    participant M as Guest RAM
+    U->>K: 提交缓冲区句柄、VRAM 偏移、长度和方向
+    K->>K: 校验、保持引用、建立 DMA 映射和等待状态
+    K->>D: BAR0 配置 SRC、DST、SIZE、IRQ，最后 START
+    D->>D: 校验范围与忙状态
+    D->>M: pci_dma_read 读取设备可见地址
+    M-->>D: 数据进入 VRAM
+    D->>D: 虚拟定时器到期，更新完成状态和 IRQ_STATUS
+    D-->>K: 已启用时发送 DMA_DONE 向量 1
+    K->>D: ISR 读取原因并写 IRQ_ACK
+    K->>K: 唤醒等待者，按映射类型同步或解除映射
+    K-->>U: 返回本次请求的结果
+```
+
+按 [硬件手册第 7、9 节](https://qemu.gevico.online/exercise/2026/stage2/gpu/gpu-datasheet/)，数据同步搬运，完成通知延后 1 ms **虚拟时间**。D2H 时源为 VRAM 偏移，目标为 Guest DMA 地址，模型调用 [pci_dma_write](../include/hw/pci/pci_device.h#L280)。两方向都检查 `MemTxResult`。若提交前范围校验失败，应停止传输并报告错误。超时后先确认设备停止访问，再解除映射。已发送的通知还可能迟到。
+
+[EDU 示例](../hw/misc/edu.c#L155) 可学习 `dma_rw` 的忙时保护和 PCI 读写方向。EDU 在 100 ms 后的回调中才搬运，`edu_check_range` 只记录错误，使用 MSI 或 INTx。GPGPU 需自行实现范围拒绝、完成时序与 MSI-X。
+
+### 从 kernel 到异步队列
+
+- **同步入口**。UMD 装载代码与参数，KMD 写入口和 Grid/Block 后触发 BAR0 `DISPATCH`。设备检查 ENABLE、BUSY、维度与地址，非法请求报告 INVALID_CMD。合法请求置忙，按 Grid → Block → Warp → Lane 执行，结果写入 VRAM 后更新 READY 与 KERNEL_DONE。原测试 [第 574–584 行](../tests/qtest/gpgpu-test.c#L574) 紧接着检查结果，不能依赖测试额外推进时间。
+- **SIMT 模型**。[GPGPUWarp 与 GPGPULane](../hw/gpgpu/gpgpu_core.h#L47) 定义活跃掩码、整数/浮点寄存器、PC、FCSR 和 mhartid。每 Warp 最多 32 Lane。低 5 位只是 Lane，跨 Warp 或 Block 需结合更高位和维度。GPU 核心的只读 CTRL 窗口从 `0x80000000` 开始，与 CPU 的 BAR0 偏移布局不同。基础模型串行处理 Warp，先用一维线程，不依赖跨 Warp Barrier。
+- **队列扩展**。生产者写完 Descriptor → 发布写指针 → 通知 Doorbell。消费者观察写指针后取走命令、更新读指针，执行结束才发布结果及 Fence。读指针推进只说明命令槽能否复用，数据和参数仍要等执行完成。分别检查 CPU 线程间顺序、DMA 共享内存可见性与 MMIO 顺序。coherent 分配本身不能保证发布顺序。
+- **Stream / Event**。Stream 保存逻辑次序和依赖，调度器可复用一条硬件队列。每个 Wait 按提交时的记录代次保存依赖，资源由尚未结束的任务持有。比较 [CUDA Event Record 语义](https://docs.nvidia.com/cuda/cuda-driver-api/group__CUDA__EVENT.html)。
+
+## Phase 0 静态审查 · 按后续影响排序
+
+| 风险 | 依据与后续动作 |
+|---|---|
+| 全 1 掩盖错误 | 已实测。控制回调的默认值能同时满足 READY 和 ENABLE 位测试。对已定义寄存器逐项建模，另测位从 0 到 1 再回 0。已有 ID 分支使用字面偏移，后续维护可统一寄存器宏。 |
+| 软复位误清显存 | [整机 reset](../hw/gpgpu/gpgpu.c#L204) 当前执行 `memset`。软件 RESET 写路径尚未实现，直接复用会违反手册第 6.5 节。 |
+| MSI-X 消息未接通 | [msix_notify](../hw/pci/msix.c#L540) 会忽略未标记使用的向量。需检查 `msix_vector_use`、mask/PBA、IRQ_ENABLE、ACK 和复位生命周期。向量 0/1/2 分属 kernel、DMA、错误，3 保留。参考 [RISC-V IOMMU](../hw/riscv/riscv-iommu-pci.c#L103)。 |
+| Guest 中断路由 | [QOS virt 配置](../tests/qtest/libqos/riscv-virt-machine.c#L131) 使用 `aclint=on,aia=aplic-imsic`。[virt 设备树](../hw/riscv/virt.c#L894) 在该 AIA 模式设置 PCI `msi-parent`。Phase 2 要核对固件、内核、向量分配和 ISR 实测。 |
+| 属性与访问约束 | [pci_register_bar](../hw/pci/pci.c#L1509) 断言大小为 2 的幂。设备尚未检查容量和可配 `warp_size` 与固定数组是否一致。[MemoryRegionOps](../include/system/memory.h#L325) 的 `.impl` 描述回调宽度，Guest 接受范围由 `.valid` 描述。 |
+| 初始化与迁移 | [msi_init 返回值](../hw/gpgpu/gpgpu.c#L184) 未检查，需审查 [realize 失败回滚](../hw/pci/pci.c#L2309)。[VMState](../hw/gpgpu/gpgpu.c#L235) 未覆盖 VRAM、在途 DMA、SIMT 和定时器，当前不宣称支持完整迁移。此两项为静态风险，未做故障注入或迁移实验。 |
