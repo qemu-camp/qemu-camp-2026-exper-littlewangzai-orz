@@ -26,20 +26,55 @@
 static uint64_t gpgpu_ctrl_read(void *opaque, hwaddr addr, unsigned size)
 {
 
-    // GPGPUState *gpu = opaque;
+    GPGPUState *gpu = opaque;
     uint64_t val = ~0ULL;
 
     /* BAR0	1 MiB	64-bit MMIO	控制/状态寄存器 0x000000 - 0x100000*/
 
     switch (addr)
     {
-    case 0x00:
+    case GPGPU_REG_DEV_ID:
         /* device id*/
         val = GPGPU_DEV_ID_VALUE;
         break;
-    case 0x04:
+    case GPGPU_REG_DEV_VERSION:
         /* DEV_VERSION */
         val = GPGPU_DEV_VERSION_VALUE;
+        break;
+    case GPGPU_REG_VRAM_SIZE_LO:
+        /* VRAM_SIZe_LO*/
+        val = (gpu->vram_size) & 0xFFFFFFFF;
+        break;
+    case GPGPU_REG_VRAM_SIZE_HI:
+        /* VRAM_SIZE_HI */
+        val = (gpu->vram_size >> 32) & 0xFFFFFFFF;
+        break;
+    case GPGPU_REG_GLOBAL_STATUS:
+        val = (gpu->global_status);
+        break;
+    case GPGPU_REG_GLOBAL_CTRL:
+        val = (gpu->global_ctrl);
+        break;
+    case GPGPU_REG_ERROR_STATUS:
+        val = (gpu->error_status);
+        break;
+    case GPGPU_REG_BLOCK_DIM_X:
+        val = gpu->kernel.block_dim[0];
+        break;
+    case GPGPU_REG_BLOCK_DIM_Y:
+        val = gpu->kernel.block_dim[1];
+        break;
+    case GPGPU_REG_BLOCK_DIM_Z:
+        val = gpu->kernel.block_dim[2];
+        break;
+    case GPGPU_REG_GRID_DIM_X:
+        val = gpu->kernel.grid_dim[0];
+        break;
+    case GPGPU_REG_GRID_DIM_Y:
+        val = gpu->kernel.grid_dim[1];
+        break;
+    case GPGPU_REG_GRID_DIM_Z:
+        val = gpu->kernel.grid_dim[2];
         break;
     }
 
@@ -50,10 +85,37 @@ static uint64_t gpgpu_ctrl_read(void *opaque, hwaddr addr, unsigned size)
 static void gpgpu_ctrl_write(void *opaque, hwaddr addr, uint64_t val,
                              unsigned size)
 {
-    (void)opaque;
-    (void)addr;
-    (void)val;
+    GPGPUState *gpu = opaque;
     (void)size;
+
+    switch(addr)
+    {
+    case GPGPU_REG_GLOBAL_CTRL:
+        gpu->global_ctrl = val;
+        break;
+    case GPGPU_REG_ERROR_STATUS:
+        gpu->error_status = val;
+        break;
+    case GPGPU_REG_BLOCK_DIM_X:
+        gpu->kernel.block_dim[0] = val;
+        break;
+    case GPGPU_REG_BLOCK_DIM_Y:
+        gpu->kernel.block_dim[1] = val;
+        break;
+    case GPGPU_REG_BLOCK_DIM_Z:
+        gpu->kernel.block_dim[2] = val;
+        break;
+    case GPGPU_REG_GRID_DIM_X:
+        gpu->kernel.grid_dim[0] = val;
+        break;
+    case GPGPU_REG_GRID_DIM_Y:
+        gpu->kernel.grid_dim[1] = val;
+        break;
+    case GPGPU_REG_GRID_DIM_Z:
+        gpu->kernel.grid_dim[2] = val;
+        break;
+    }
+
 }
 
 static const MemoryRegionOps gpgpu_ctrl_ops = {

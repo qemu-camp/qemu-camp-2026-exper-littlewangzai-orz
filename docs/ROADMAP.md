@@ -19,9 +19,11 @@
 
 ## Phase 0 · 已建立基线
 
-保留原工作树，复用 `build/`，核对 Git、WSL2、工具链和真实 GPU 可见性。逐项执行并用 QTest 协议复核。详见 [2026-12-27 进度](PROGRESS.md)。后续从 02 开始，03 仍需实现。
+保留原工作树，复用 `build/`，核对 Git、WSL2、工具链和真实 GPU 可见性。逐项执行并用 QTest 协议复核。详见 [2026-12-27 基线](PROGRESS.md#2026-12-27--phase-0-基线)。
 
 ## Phase 1 · 先让设备行为可验证
+
+2026-12-29 已验证 01 和 [02 的容量查询](gpgpu-02-vram-size.md)，含 32 MiB 与 4 GiB 独立复核。[03 的初始 READY 和 ENABLE 开关](gpgpu-03-global-ctrl.md)已复核，访问宽度限制、软复位和写 1 清错仍待补齐。
 
 顺序按依赖安排。先读 [设备模型](../hw/gpgpu/gpgpu.c) 和 [寄存器定义](../hw/gpgpu/gpgpu.h)，做 01–07 后补实际 DMA。随后做 08–12，再接通 [执行核心](../hw/gpgpu/gpgpu_core.c) 和 13–17。具体断言以 [原始 QTest](../tests/qtest/gpgpu-test.c) 为准，行为参照 [硬件手册](https://qemu.gevico.online/exercise/2026/stage2/gpu/gpu-datasheet/)。
 
@@ -29,8 +31,8 @@
 |---|---|---|
 | 01 | `device-id` | BAR0 ID 与版本匹配。能从 QOM 注册追到 PCI 配置、BAR 和读回调。 |
 | 02 | `vram-size` | BAR0 两次 32 位读取组合成默认 64 MiB。另用非默认容量复核。 |
-| 03 | `global-ctrl` | 初始 READY 有效，写 ENABLE 后该位为 1。必须另验初值及清零，消除假阳性。 |
-| 04 | `dispatch-regs` | Grid XYZ 与 Block X 回读。另验 Block Y/Z、代码地址两半和各字段互不覆盖。 |
+| 03 | `global-ctrl` | 初始 READY 有效，写 ENABLE 后该位为 1。独立实测 CTRL 读回 `0 → 1 → 0`。 |
+| 04 | [`dispatch-regs`](gpgpu-04-dispatch-regs.md) | Grid XYZ 与 Block X 回读通过。独立复核 Block Y/Z 和六项互不覆盖通过，代码地址两半仍读回全 1。 |
 | 05 | `vram-access` | BAR2 三处 32 位写后读回。另验 1、2、4、8 字节、字节序和末端合法访问。 |
 | 06 | `dma-regs` | 写源、目标和长度，检查两个地址的低位与 4096 字节长度。未启动 DMA。 |
 | 07 | `irq-regs` | IRQ_ENABLE 读回 7，初始 IRQ_STATUS 为 0。未验证 ACK 或中断送达。 |

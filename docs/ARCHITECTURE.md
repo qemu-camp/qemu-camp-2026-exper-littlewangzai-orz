@@ -49,8 +49,8 @@ flowchart TB
 | 入口 | 已有行为 | 仍需补齐 |
 |---|---|---|
 | [类型与类初始化](../hw/gpgpu/gpgpu.c#L248) | `type_init` 注册类型，父类为 `PCIDevice`。`gpgpu_class_init` 绑定生命周期、属性和 PCI 元数据。 | 核对 PCIe capability 与驱动实际需求。 |
-| [gpgpu_realize](../hw/gpgpu/gpgpu.c#L137) | 按实例分配显存，注册 3 个 BAR、MSI-X、MSI 和两个虚拟定时器，写入内部 READY。 | 属性校验、初始化失败回滚、让寄存器反映内部状态。 |
-| [BAR0](../hw/gpgpu/gpgpu.c#L25) | 1 MiB，64 位地址，小端。只正确返回 ID 与版本。 | 容量、DEV_CAPS、控制/错误、IRQ、分发、DMA、SIMT 与 Mask。写回调当前无效果。 |
+| [gpgpu_realize](../hw/gpgpu/gpgpu.c#L145) | 按实例分配显存，注册 3 个 BAR、MSI-X、MSI 和两个虚拟定时器，写入内部 READY。 | 属性校验、初始化失败回滚、让寄存器反映内部状态。 |
+| [BAR0](../hw/gpgpu/gpgpu.c#L26) | 1 MiB，64 位地址，小端。可读 ID、版本、显存容量和全局控制组初值。[控制回调](../hw/gpgpu/gpgpu.c#L121)每次处理 4 字节。[测试 03](gpgpu-03-global-ctrl.md)已验证 ENABLE 开关，[测试 04](gpgpu-04-dispatch-regs.md)已验证 Grid 和 Block 各三维独立读写。 | 待处理访问宽度校验、RESET、写 1 清错、DEV_CAPS、IRQ、KERNEL_ADDR、DISPATCH、DMA、SIMT 与 Mask。 |
 | [BAR2](../hw/gpgpu/gpgpu.c#L69) | 64 位地址、可预取，默认 64 MiB。已有 `vram_ptr`，窗口为 I/O 回调。 | 读恒零，写无效。要让 MMIO、DMA、执行器共享同一份存储并检查访问范围。 |
 | [BAR4](../hw/gpgpu/gpgpu.c#L98) | 32 位地址、64 KiB，读零，写无效。 | 基础阶段保留。Phase 5 再设计通知协议、队列及命令提取。 |
 | [完成回调](../hw/gpgpu/gpgpu.c#L125) | 仅创建 `dma_timer`、`kernel_timer`，回调空。 | 启动、完成、故障、中断与复位取消的状态转换。 |
@@ -61,8 +61,8 @@ flowchart TB
 
 1. [qpci_device_init](../tests/qtest/libqos/pci.c#L93) 检查 PCI 配置空间的 `1234:1337`。`qpci_device_enable` 设置 PCI Command 的 IO、Memory、Bus Master，`qpci_iomap` 配置 BAR0。后续 `GLOBAL_CTRL.ENABLE` 属于设备协议，独立于 PCI Command。
 2. [gpgpu_test_vram_size](../tests/qtest/gpgpu-test.c#L153) 调用两次 [qpci_io_readl](../tests/qtest/libqos/pci.c#L425)。本次映射基址是 `0x40000000`，总线读地址是 `0x4000000c`、`0x40000010`。其他拓扑中的基址可以不同。
-3. QEMU 地址空间定位 `ctrl_mmio`，回调看到区域内偏移 `0x0c`、`0x10`，访问宽度 4。`opaque` 来自 [memory_region_init_io 的实参](../hw/gpgpu/gpgpu.c#L152)，对应同一个 `GPGPUState`。64 位 BAR 描述地址能力，设备信息寄存器按 32 位访问。
-4. `qpci_io_readl` 将小端 32 位值交给测试。测试将 HI 提升到 64 位后左移再拼入 LO。读取容量只观察配置，无需解引用 `vram_ptr`。实际失败值见 [进度](PROGRESS.md)。
+3. QEMU 地址空间定位 `ctrl_mmio`，回调看到区域内偏移 `0x0c`、`0x10`，访问宽度 4。`opaque` 来自 [memory_region_init_io 的实参](../hw/gpgpu/gpgpu.c#L160)，对应同一个 `GPGPUState`。64 位 BAR 描述地址能力，设备信息寄存器按 32 位访问。
+4. [读回调](../hw/gpgpu/gpgpu.c#L44)分别返回实例字段 `vram_size` 的低、高 32 位，无需解引用 `vram_ptr`。`qpci_io_readl` 将小端数值转换为本机整数。测试将 HI 提升到 64 位后左移再拼入 LO。详见[测试 02 的调用链与复测](gpgpu-02-vram-size.md)。
 
 ## 未来的地址和资源边界
 
