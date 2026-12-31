@@ -1,6 +1,6 @@
 # Mini CUDA 学习进度
 
-**2026-12-29 · 测试 07 `irq-regs` 通过，全组 7/17，41/100** · [中断使能和挂起状态](gpgpu-07-irq-regs.md)
+**2026-12-31 · 测试 13 `kernel-exec` 进行中，当前草稿编译未通过，上次全组 12/17，70/100** · [执行路径和测试记录](gpgpu-13-kernel-exec.md)
 
 [协作规则](../AGENTS.md) · [阶段与验收](ROADMAP.md) · [架构与数据流](ARCHITECTURE.md) · [决策与提案](DECISIONS.md)
 
@@ -8,7 +8,27 @@
 
 [进阶实验怎么分轮做](ROADMAP.md#如何分轮实现) · [AMD、NVIDIA、Nova、Intel Xe 和 Vortex 的源码入口](DECISIONS.md#真实软件栈对照的阅读入口)
 
-## 当前题 · 如何只清除已经确认的中断？
+## 当前题 · [为什么 READY 已经是 1，输出却没变？](gpgpu-13-kernel-exec.md)
+
+第 13 项通过 BAR2 上传代码和读取结果。[地址和参数读回](gpgpu-13-kernel-exec.md#地址与参数读回复测)已验证。上一版[同步调用执行入口](gpgpu-13-kernel-exec.md#同步调用时谁在等)后首项输出仍为 `0xDEADBEEF`。当前正在写 [DISPATCH 的启动检查与执行结果处理](gpgpu-13-kernel-exec.md#从-dispatch-到每个-lane-的-pc)，条件表达式尚未填写。
+
+## 已通过 · [测试 12 软复位之后还要恢复 ENABLE 吗？](gpgpu-12-simt-reset.md)
+
+[内核参数清零](gpgpu-12-simt-reset.md#内核参数清零)已验证。软复位后两个地址、Grid 和 Block 各三维及共享内存大小都为零，显存标记保留。
+
+[为什么可以省掉单独判零？](gpgpu-12-simt-reset.md#为什么可以省掉单独判零) 对比写入 0 和 4，观察跳过赋值时旧 ENABLE 的去向。
+
+## 已通过 · [测试 10 先写 17 再写 32，LANE_ID 应该读回多少？](gpgpu-10-simt-warp-lane.md)
+
+原测试只检查 Lane 17。学习者已将掩码移到写回调。当前讨论 [ERROR_STATUS 的写 1 清除](gpgpu-10-simt-warp-lane.md#写-1-清除清的是哪个寄存器)。两个错误同时挂起时，驱动需要能单独清除其中一个。
+
+## 已通过 · [测试 08 线程索引](gpgpu-08-simt-thread-id.md)与测试 09 Block 索引
+
+重新构建后，08 读回 X、Y、Z 分别为 15、7、3，09 读回 63、31、1。08 笔记保留首次定位 Y、Z 对调的记录。
+
+## 已通过 · [测试 07 如何只清除已经确认的中断？](gpgpu-07-irq-regs.md)
+
+2026-12-29 全组 7/17，41/100。
 
 学习者已说明[用按位或保留原来的 Kernel 位](gpgpu-07-irq-regs.md#如何保留已经挂起的-kernel-位)。接着从两项同时挂起的 `011` 出发，推演只确认 Kernel 时的 IRQ_ACK 写入值与 IRQ_STATUS 读回值。
 
@@ -387,5 +407,73 @@ readl 0x40000010
 - **复核与 Review**　运行 `rg -n 'GPGPU_(IRQ|MSIX)' hw/gpgpu/gpgpu.h`、`rg -n 'qpci_io_.*GPGPU_REG_(IRQ_|DMA_|DISPATCH)' tests/qtest/gpgpu-test.c` 和 `git diff --check`。核对 Nova 的挂起位、AMDGPU 的 Fence 处理和 Vortex 的模拟器接口。本题只读中断初值，多次完成共用一位是为后续队列推演的反例。未重跑 QTest、构建 SimX 或验证 Guest 驱动，未确定新 ABI。
 - **提交与推送**　2026-12-29，按学习者要求将这五份文档提交到 `main` 并推送到 GitHub。推送前本地与远端均为 `c918598`，`git diff --check` 通过。推送后可用 `git rev-parse HEAD` 与 `git ls-remote origin refs/heads/main` 核对提交号。
 - **下一步**　继续 07。请学习者从 `011` 推演只确认 Kernel 后的状态，并说明如何发现误清 DMA 位的问题。
+
+## 2026-12-31 · 测试 08 的单测路径和读回值
+
+- **范围与复现**　`main@591de36`，保留已有的 `hw/gpgpu/gpgpu.c` 修改（`c97cdb4`），只更新本页和[测试 08 笔记](gpgpu-08-simt-thread-id.md)。用现有构建运行上文的 `-l` 和笔记中的带 trace 单测。
+- **实测与 Review**　X 读到 0，写 15 读回 15。Y 写 7 读回 0，原测试在第 362 行终止，未执行 Z 断言。独立读写确认 Y、Z 对调。未重新构建或运行全组。
+- **下一步**　核对 Y、Z 的读写下标，修改后重新构建并复测。
+
+## 2026-12-31 · 测试 10 的 Lane 越界写入
+
+- **范围**　`main@591de36`。保留已有的进度修改、未跟踪的 08 笔记和学习者正在编辑的设备源码。只更新本页与[测试 10 笔记](gpgpu-10-simt-warp-lane.md)。
+- **复现与实测**　执行 `make -f Makefile.camp build`、列举、带 trace 的单测和 `make -f Makefile.camp test-gpgpu`。设备源码 `201188c` 的 08–10 分别通过。编辑过程中一次构建停在尚未写完的 Thread Mask 读分支，后续构建成功。版本 `16bf584` 列出 17 项，10 的 Warp 3、Lane 17 均写后读回，TAP 为 `ok 1`、`1..1`，全组 11/17，64/100。
+- **Review 与下一步**　独立 QTest 进程写 32 和 `0xffffffff` 都原样读回。Warp 保持 3，错误和中断状态保持 0。开源实现仅按源码对照。尚未实现或验证越界保留旧值，下一步由学习者完成判断，按[同一组边界值](gpgpu-10-simt-warp-lane.md#本地实测)复测。
+
+## 2026-12-31 · 实际 Lane 编号与 BAR0 读回掩码
+
+- **范围与复现**　`main@591de36`，保留已有进度、未跟踪的 08 和 10 笔记、学习者的设备修改 `5d0f5ff`，仅更新本页及[测试 10 笔记](gpgpu-10-simt-warp-lane.md#真实-gpu-上谁来写-lane-编号)。执行 `make -f Makefile.camp build`、上文列举、笔记中的单测和 `make -f Makefile.camp test-gpgpu`，另用 QTest 和 GDB 验证边界值。
+- **实测与 Review**　列出 17 项，测试 10 通过，全组 11/17，64/100。写 32、33、63 分别读回 0、1、31。GDB 确认写 33 后内部仍为 33。`ERROR_STATUS` 的直接写入不符合写 1 清除规则。
+- **下一步**　明确是否扩展 `INVALID_CMD`。越界保留旧值、上报错误和选择性清错均未实现或验证。真实 GPU 行为仅据公开文档核对。
+
+## 2026-12-31 · 测试 10 的错误标志清除
+
+- **范围与复现**　`main@591de36`，保留学习者源码 `58394bc`、已有进度和未跟踪的 08、10 笔记。只更新本页及[测试 10 笔记](gpgpu-10-simt-warp-lane.md#双错误复测)。执行 `make -f Makefile.camp build`、列举、10 单测、独立 GDB 复测和 `make -f Makefile.camp test-gpgpu`。
+- **实测与 Review**　列出 17 项，10 通过，全组 11/17。GDB 注入错误状态 9，向 ERROR_STATUS 写 1 后读回 1，预期 8。Lane 仍为 17。未触发真实错误或验证中断。下一步由学习者实现按位清错后复测。
+
+## 2026-12-31 · 测试 12 的软复位请求
+
+- **范围与复核**　`main@591de36`，保留已有进度、未跟踪的 08、10 笔记及学习者的设备改动。仅更新本页和[测试 12 笔记](gpgpu-12-simt-reset.md)。按笔记执行构建，源码 `3f69332` 的条件仍在编辑，改用已有二进制列举 17 项并核对 03 和 12 的输入。
+- **实测与 Review**　旧构建 03 通过，12 写 2 后 Thread X 仍为 123。直接调用现有设备复位函数会误清显存。未验证新代码、组合写入、显存保留或全组。下一步由学习者区分软复位和普通使能写入，再复测。
+
+## 2026-12-31 · 测试 12 的 ENABLE 与 READY
+
+- **范围与复现**　`main@591de36`，保留学习者代码和已有文档，仅更新本页和[测试 12 笔记](gpgpu-12-simt-reset.md#首版复测)。对源码 `4ec4b2b` 执行笔记中的构建、单测、独立 QTest 和 GDB 复测，以及 `make -f Makefile.camp test-gpgpu`。
+- **实测与 Review**　列出 17 项。03 和 12 通过，全组 12/17，70/100。CTRL 写 0 未禁用，写 5 保留了 bit 2。写 2 或 3 均清 Thread X，未清 Lane、IRQ_ENABLE、Grid X 和 DMA_SIZE。显存标记保留。GDB 注入 BUSY 后未恢复 READY，未运行真实任务。
+- **下一步**　先复核普通控制写入，从使能状态写 0，确保控制位清零且上下文保持。
+
+## 2026-12-31 · 测试 12 的内核参数清零
+
+`main@591de36`，保留已有代码和笔记。按要求仅在设备软复位中补齐 `gpu->kernel` 的清零，同步[本题笔记](gpgpu-12-simt-reset.md#内核参数清零)。源码 `5510637` 执行 `make -f Makefile.camp build`、03 和 12 单测、独立 QTest 与 GDB 复核、`make -f Makefile.camp test-gpgpu`。两项单测均通过，全组 12/17。内核参数均已清零，显存标记保留。两个地址和共享内存大小的初值由 GDB 设置，未运行 kernel。
+
+## 2026-12-31 · 测试 12 的普通控制写入
+
+`main@591de36`，保留学习者的设备修改及已有笔记，只补充本页和[测试 12 笔记](gpgpu-12-simt-reset.md#为什么可以省掉单独判零)。源码 `e496c64` 执行 `make -f Makefile.camp build`、03 和 12 单测、独立 QTest 读写及 `make -f Makefile.camp test-gpgpu`。两项通过，全组 12/17。写 0 可禁用，写 2、3 都触发复位。写 4 保留旧值。未改变分支，下一步对照低两位相同的输入推演如何覆盖旧值。
+
+## 2026-12-31 · 测试 12 的掩码推导
+
+`main@591de36`，保留已有改动，只补充本页和[学习者的解答](gpgpu-12-simt-reset.md#为什么可以省掉单独判零)。对照 `sed -n '162,172p' hw/gpgpu/gpgpu.c`，学习者说明了普通写入时提取 ENABLE 位即可同时处理使能和禁用。源码 `e496c64` 仍分开判断，未改代码或重跑测试。下一步在简化后复测连续写 1、0 和复位写 3。
+
+## 2026-12-31 · 测试 13 的 DMA 依赖与执行入口
+
+- **范围与复现**　`main@591de36`，保留学习者的设备改动 `763e768`、进度和未跟踪的 08、10、12 笔记。只更新本页和[测试 13 笔记](gpgpu-13-kernel-exec.md)。执行 `make -f Makefile.camp build`、列举、带 trace 的 13 单测、`make -f Makefile.camp test-gpgpu` 和独立 QTest/GDB 复核。
+- **实测与 Review**　列出 17 项，全组 12/17。13 没有启动 DMA。READY 检查通过，第 583 行读到原值。入口改到 `0x200` 后，分发时 `kernel_addr` 仍为 0。尚未执行指令或验证完成通知与错误路径。
+- **下一步**　先验证入口地址高低位的保存，再从 DISPATCH 追到首次取指。
+
+## 2026-12-31 · 测试 13 的四个地址寄存器读分支
+
+`main@591de36`，保留已有设备写分支及笔记，补齐 KERNEL_ADDR 和 KERNEL_ARGS 的 LO/HI 读取并更新[测试 13 笔记](gpgpu-13-kernel-exec.md#地址与参数读回复测)。源码 `daa69da` 执行 `make -f Makefile.camp build`、04、12、13 单测、独立 QTest 和 GDB 复测、`make -f Makefile.camp test-gpgpu`。四个寄存器 60 次读回全部正确，04、12 通过，13 仍在第 583 行失败，全组 12/17。下一步接通 DISPATCH 与执行核心。
+
+## 2026-12-31 · 测试 13 的同步调用
+
+`main@591de36`，保留学习者的设备和执行核心改动及已有笔记。只更新本页与[测试 13 笔记](gpgpu-13-kernel-exec.md#同步调用时谁在等)。执行 `make -f Makefile.camp build`、带日志和 trace 的 13 单测及 GDB 复核。写回调直接调用执行入口，返回后测试读一次状态。第 583 行输出断言仍失败。未重跑全组或验证异步执行。下一步跟踪首条指令的读取。
+
+## 2026-12-31 · 测试 13 的返回码与设备状态
+
+`main@591de36`，保留已有设备、执行核心和笔记改动，只更新本页与[测试 13 笔记](gpgpu-13-kernel-exec.md#执行函数的返回值能直接写进-global_status-吗)。设备 `9e8e730`，核心 `dc74340`。执行 `make -f Makefile.camp build` 和上文带 trace 的 13 单测，READY 为 1，第 583 行输出断言失败。GDB 在执行入口用 `return (int)-1` 模拟失败，状态仍为 1，错误详情仍为 0。当前调用忽略返回码，直接赋值也会破坏状态位。未验证真实执行错误，未重跑全组。下一步明确 DISPATCH 在调用前后如何维护 BUSY 和完成状态。
+
+## 2026-12-31 · 测试 13 的同步执行草稿
+
+基于 `main@591de36`，按学习者要求保存已有 SIMT 寄存器、软复位、内核分发草稿及笔记。设备 `a36556b`，核心 `e0b158c`。运行 `make -f Makefile.camp build`，编译器在 `gpgpu.c:250` 的空 `if()` 处报错。本版未运行 QTest。执行前的 INVALID_CMD 与执行中的故障需要分开处理，`ret` 尚未使用。下一步由学习者补齐分发条件，重新构建再复测。见[测试 13 笔记](gpgpu-13-kernel-exec.md#从-dispatch-到每个-lane-的-pc)。
 
 下一条记录沿用日期、分支及改动范围、命令与实测、Review、未验证项、下一项任务的结构。

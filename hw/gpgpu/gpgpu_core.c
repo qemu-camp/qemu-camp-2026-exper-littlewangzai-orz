@@ -40,6 +40,6 @@ int gpgpu_core_exec_warp(GPGPUState *s, GPGPUWarp *warp, uint32_t max_cycles)
 /* TODO: Implement kernel dispatch and execution */
 int gpgpu_core_exec_kernel(GPGPUState *s)
 {
-    (void)s;
+
     return 0;
 }

@@ -60,6 +60,18 @@ static uint64_t gpgpu_ctrl_read(void *opaque, hwaddr addr, unsigned size)
     case GPGPU_REG_ERROR_STATUS:
         val = (gpu->error_status);
         break;
+    case GPGPU_REG_KERNEL_ADDR_LO:
+        val = gpu->kernel.kernel_addr & 0xFFFFFFFF;
+        break;
+    case GPGPU_REG_KERNEL_ADDR_HI:
+        val = gpu->kernel.kernel_addr >> 32;
+        break;
+    case GPGPU_REG_KERNEL_ARGS_LO:
+        val = gpu->kernel.kernel_args & 0xFFFFFFFF;
+        break;
+    case GPGPU_REG_KERNEL_ARGS_HI:
+        val = gpu->kernel.kernel_args >> 32;
+        break;
     case GPGPU_REG_BLOCK_DIM_X:
         val = gpu->kernel.block_dim[0];
         break;
@@ -99,9 +111,55 @@ static uint64_t gpgpu_ctrl_read(void *opaque, hwaddr addr, unsigned size)
     case GPGPU_REG_IRQ_STATUS:
         val = gpu->irq_status;
         break;
+    case GPGPU_REG_THREAD_ID_X:
+        val = gpu->simt.thread_id[0];
+        break;
+    case GPGPU_REG_THREAD_ID_Y:
+        val = gpu->simt.thread_id[1];
+        break;
+    case GPGPU_REG_THREAD_ID_Z:
+        val = gpu->simt.thread_id[2];
+        break;
+    case GPGPU_REG_BLOCK_ID_X:
+        val = gpu->simt.block_id[0];
+        break;
+    case GPGPU_REG_BLOCK_ID_Y:
+        val = gpu->simt.block_id[1];
+        break;
+    case GPGPU_REG_BLOCK_ID_Z:
+        val = gpu->simt.block_id[2];
+        break;
+    case GPGPU_REG_WARP_ID:
+        val = gpu->simt.warp_id;
+        break;
+    case GPGPU_REG_LANE_ID:
+        val = gpu->simt.lane_id;
+        break;
+    case GPGPU_REG_THREAD_MASK:
+        val = gpu->simt.thread_mask;
+        break;
     }
 
     return val;
+}
+
+static void gpgpu_simt_reset(GPGPUState *gpu) {
+    //global_ctrl 清零
+    gpu->global_ctrl = 0x00;
+    //global_status 恢复 READY
+    gpu->global_status = GPGPU_STATUS_READY;
+
+    //SIMT 上下文清零
+    memset(&gpu->simt, 0 ,sizeof(gpu->simt));
+    //内核参数、DMA 状态清零
+    memset(&gpu->dma, 0, sizeof(gpu->dma));
+
+    memset(&gpu->kernel, 0, sizeof(gpu->kernel));
+
+    //所有错误/中断状态清零
+    gpu->irq_enable = 0x0;
+    gpu->irq_status = 0x0;
+    gpu->error_status = 0x0;
 }
 
 /* TODO: Implement MMIO control register write */
@@ -114,10 +172,15 @@ static void gpgpu_ctrl_write(void *opaque, hwaddr addr, uint64_t val,
     switch(addr)
     {
     case GPGPU_REG_GLOBAL_CTRL:
-        gpu->global_ctrl = val;
+        if(val & GPGPU_CTRL_RESET) {
+            gpgpu_simt_reset(gpu);
+        }
+        else  {
+            gpu->global_ctrl = val & GPGPU_CTRL_ENABLE;
+        }
         break;
     case GPGPU_REG_ERROR_STATUS:
-        gpu->error_status = val;
+
         break;
     case GPGPU_REG_BLOCK_DIM_X:
         gpu->kernel.block_dim[0] = val;
@@ -154,6 +217,59 @@ static void gpgpu_ctrl_write(void *opaque, hwaddr addr, uint64_t val,
         break;
     case GPGPU_REG_IRQ_ENABLE:
         gpu->irq_enable = val;
+        break;
+    case GPGPU_REG_THREAD_ID_X:
+        gpu->simt.thread_id[0] = val;
+        break;
+    case GPGPU_REG_THREAD_ID_Y:
+        gpu->simt.thread_id[1] = val;
+        break;
+    case GPGPU_REG_THREAD_ID_Z:
+        gpu->simt.thread_id[2] = val;
+        break;
+    case GPGPU_REG_BLOCK_ID_X:
+        gpu->simt.block_id[0] = val;
+        break;
+    case GPGPU_REG_BLOCK_ID_Y:
+        gpu->simt.block_id[1] = val;
+        break;
+    case GPGPU_REG_BLOCK_ID_Z:
+        gpu->simt.block_id[2] = val;
+        break;
+    case GPGPU_REG_WARP_ID:
+        gpu->simt.warp_id = val;
+        break;
+    case GPGPU_REG_LANE_ID:
+        gpu->simt.lane_id = val & 0x1F;
+        break;
+    case GPGPU_REG_THREAD_MASK:
+        gpu->simt.thread_mask = val;
+        break;
+    case GPGPU_REG_DISPATCH:
+        //写任意值触发执行
+        if() {
+            //先判断执行以及内核参数地址有没有超过vram size 如果超过就error 没有再busy
+            //gpu->global_status = error;
+
+        }
+        else {
+            //busy
+            int ret = gpgpu_core_exec_kernel(gpu);
+            //假如ret = 0 清除 BUSY，恢复 READY 不然仍旧设置error
+
+        }
+        break;
+    case GPGPU_REG_KERNEL_ADDR_LO:
+        gpu->kernel.kernel_addr = val | (gpu->kernel.kernel_addr & 0xFFFFFFFF00000000);
+        break;
+    case GPGPU_REG_KERNEL_ADDR_HI:
+        gpu->kernel.kernel_addr = (val << 32) | (gpu->kernel.kernel_addr & 0xFFFFFFFF);
+        break;
+    case GPGPU_REG_KERNEL_ARGS_LO:
+        gpu->kernel.kernel_args = val | (gpu->kernel.kernel_args & 0xFFFFFFFF00000000);
+        break;
+    case GPGPU_REG_KERNEL_ARGS_HI:
+        gpu->kernel.kernel_args = (val << 32) | (gpu->kernel.kernel_args & 0xFFFFFFFF);
         break;
     }
 
